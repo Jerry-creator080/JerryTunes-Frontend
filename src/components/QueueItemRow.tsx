@@ -12,6 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Artwork } from './Artwork';
 import type { Track } from '../context/AudioContext';
+import { useTheme } from '../theme/useTheme';
 
 export const QUEUE_ROW_HEIGHT = 60;
 
@@ -38,6 +39,7 @@ export const QueueItemRow: React.FC<QueueItemRowProps> = ({
   onDragMove,
   onDragEnd,
 }) => {
+  const { colors } = useTheme();
   const swipeX = useRef(new Animated.Value(0)).current;
   const dragY = useRef(new Animated.Value(0)).current;
 
@@ -161,7 +163,8 @@ export const QueueItemRow: React.FC<QueueItemRowProps> = ({
     <Animated.View
       style={[
         styles.outerWrapper,
-        isDragging && styles.draggingRow,
+        { borderBottomColor: colors.border },
+        isDragging && [styles.draggingRow, { backgroundColor: colors.surfaceElevated }],
         {
           transform: [{ translateY: dragY }, { scale: isDragging ? 1.02 : 1 }],
           zIndex: isDragging ? 50 : 1,
@@ -169,13 +172,16 @@ export const QueueItemRow: React.FC<QueueItemRowProps> = ({
       ]}
     >
       {/* Red Swipe-to-Remove Background */}
-      <Animated.View style={[styles.deleteBackdrop, { opacity: deleteBgOpacity }]}>
+      <Animated.View style={[styles.deleteBackdrop, { backgroundColor: colors.danger, opacity: deleteBgOpacity }]}>
         <Ionicons name="trash-outline" size={20} color="#FFFFFF" />
         <Text style={styles.deleteBackdropText}>Remove</Text>
       </Animated.View>
 
       <Animated.View
-        style={[styles.foregroundRow, { transform: [{ translateX: swipeX }] }]}
+        style={[
+          styles.foregroundRow,
+          { backgroundColor: colors.surface, transform: [{ translateX: swipeX }] },
+        ]}
         {...swipePanResponder.panHandlers}
       >
         <TouchableOpacity
@@ -185,10 +191,10 @@ export const QueueItemRow: React.FC<QueueItemRowProps> = ({
         >
           <Artwork url={item.artworkUrl} size={42} style={styles.queueItemArt} />
           <View style={styles.queueItemInfo}>
-            <Text style={styles.queueItemTitle} numberOfLines={1}>
+            <Text style={[styles.queueItemTitle, { color: colors.text }]} numberOfLines={1}>
               {item.title}
             </Text>
-            <Text style={styles.queueItemArtist} numberOfLines={1}>
+            <Text style={[styles.queueItemArtist, { color: colors.textSecondary }]} numberOfLines={1}>
               {item.artist}
             </Text>
           </View>
@@ -201,7 +207,7 @@ export const QueueItemRow: React.FC<QueueItemRowProps> = ({
             hitSlop={{ top: 8, bottom: 8, left: 6, right: 4 }}
             accessibilityLabel={`Remove ${item.title} from queue`}
           >
-            <Ionicons name="close-circle-outline" size={19} color="#71717A" />
+            <Ionicons name="close-circle-outline" size={19} color={colors.textMuted} />
           </TouchableOpacity>
 
           <View
@@ -209,7 +215,7 @@ export const QueueItemRow: React.FC<QueueItemRowProps> = ({
             {...dragPanResponder.panHandlers}
             accessibilityLabel={`Reorder ${item.title}`}
           >
-            <Ionicons name="reorder-three-outline" size={22} color="#A1A1AA" />
+            <Ionicons name="reorder-three-outline" size={22} color={colors.textSecondary} />
           </View>
         </View>
       </Animated.View>

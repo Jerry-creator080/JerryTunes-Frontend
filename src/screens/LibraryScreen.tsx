@@ -24,6 +24,8 @@ import { EmptyState } from '../components/EmptyState';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import { useTheme } from '../theme/useTheme';
+import { BrandGradient } from '../components/BrandGradient';
 
 type SubViewType = 'main' | 'favorites' | 'downloads' | 'downloaded_albums' | 'offline' | 'recent' | 'history' | 'stats';
 
@@ -32,6 +34,7 @@ export const LibraryScreen = () => {
   const { favorites, playlists, createPlaylist, deletePlaylist } = useLibrary();
   const { offlineTracks, downloadedAlbums, removeDownloadedAlbum, offlineMetadata, isOfflineOnly, setOfflineOnly, isDownloaded } = useOffline();
   const { history, clearHistory, getStatsForPeriod } = useHistory();
+  const { colors, palette, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
 
@@ -68,10 +71,12 @@ export const LibraryScreen = () => {
 
   // Resolve offline track metadata if available
   const resolvedOfflineTracks = offlineTracks.map(ot => {
-    return offlineMetadata[ot.id] ||
-           favorites.find(f => f.id === ot.id) || 
-           history.find(h => h.id === ot.id) || 
-           { id: ot.id, title: `Track ${ot.id}`, artist: 'Offline Track', album: '', duration: '' };
+    const base =
+      offlineMetadata[ot.id] ||
+      favorites.find(f => f.id === ot.id) ||
+      history.find(h => h.id === ot.id) ||
+      { id: ot.id, title: `Track ${ot.id}`, artist: 'Offline Track', album: '', duration: '' };
+    return { ...base, _downloadFormat: ot.format };
   });
 
   // Sub-screens data mapping with active sort applied
@@ -130,35 +135,47 @@ export const LibraryScreen = () => {
 
   const handlePlayAll = () => {
     if (subViewData.length > 0) {
-      playTrack(subViewData[0], { source: 'library', tracks: subViewData });
+      const first = subViewData[0];
+      if (first?._downloadFormat && String(first._downloadFormat).startsWith('mp4')) {
+        navigation.navigate('Video', { track: first });
+      } else {
+        playTrack(first, { source: 'library', tracks: subViewData });
+      }
     }
   };
 
   const handleShufflePlay = () => {
     if (subViewData.length > 0) {
       const randomIndex = Math.floor(Math.random() * subViewData.length);
-      playTrack(subViewData[randomIndex], { source: 'library', tracks: subViewData });
+      const chosen = subViewData[randomIndex];
+      if (chosen?._downloadFormat && String(chosen._downloadFormat).startsWith('mp4')) {
+        navigation.navigate('Video', { track: chosen });
+      } else {
+        playTrack(chosen, { source: 'library', tracks: subViewData });
+      }
     }
   };
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
+    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
       {/* If inside a Sub-View (e.g. Liked Songs, Downloads, Stats) */}
       {currentView !== 'main' ? (
         <View style={styles.subViewWrapper}>
           {/* Sub-view Header */}
           <View style={styles.subHeader}>
-            <TouchableOpacity 
+            <TouchableOpacity
               style={styles.backBtn}
               onPress={() => setCurrentView('main')}
               activeOpacity={0.7}
             >
-              <Ionicons name="chevron-back" size={26} color="#FFFFFF" />
+              <Ionicons name="chevron-back" size={26} color={colors.text} />
             </TouchableOpacity>
-            <Text style={styles.subHeaderTitle} numberOfLines={1}>{subViewTitle || 'Listening Stats'}</Text>
+            <Text style={[styles.subHeaderTitle, { color: colors.text }]} numberOfLines={1}>
+              {subViewTitle || 'Listening Stats'}
+            </Text>
             {currentView === 'history' && history.length > 0 ? (
               <TouchableOpacity
-                style={styles.iconCircleBtn}
+                style={[styles.iconCircleBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
                 onPress={() => {
                   Alert.alert('Clear History', 'Remove all recently played and listening history?', [
                     { text: 'Cancel', style: 'cancel' },
@@ -167,15 +184,15 @@ export const LibraryScreen = () => {
                 }}
                 activeOpacity={0.7}
               >
-                <Ionicons name="trash-outline" size={18} color="#FF453A" />
+                <Ionicons name="trash-outline" size={18} color={colors.danger} />
               </TouchableOpacity>
             ) : currentView !== 'stats' && currentView !== 'downloaded_albums' ? (
               <TouchableOpacity
-                style={styles.iconCircleBtn}
+                style={[styles.iconCircleBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
                 onPress={() => setShowSortMenu(true)}
                 activeOpacity={0.7}
               >
-                <Ionicons name="swap-vertical" size={18} color="#FFFFFF" />
+                <Ionicons name="swap-vertical" size={18} color={colors.text} />
               </TouchableOpacity>
             ) : (
               <View style={{ width: 36 }} />
@@ -183,11 +200,11 @@ export const LibraryScreen = () => {
           </View>
 
           {currentView === 'downloaded_albums' ? (
-            /* Downloaded Albums Section (Part 4) */
+            /* Downloaded Albums Section */
             <FlatList
               data={downloadedAlbums}
               keyExtractor={(item) => `dl-alb-${item.id}`}
-              contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 100 }}
+              contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 110 }}
               renderItem={({ item }) => {
                 const isCompleted = item.status === 'completed';
                 const isDownloading = item.status === 'downloading';
@@ -199,48 +216,73 @@ export const LibraryScreen = () => {
                 return (
                   <View style={styles.downloadedAlbumWrapper}>
                     <TouchableOpacity
-                      style={styles.downloadedAlbumCard}
+                      style={[
+                        styles.downloadedAlbumCard,
+                        { backgroundColor: colors.surface, borderColor: colors.border },
+                      ]}
                       activeOpacity={0.8}
                       onPress={() => setExpandedAlbumId(isExpanded ? null : item.id)}
                     >
                       <Artwork url={item.artworkUrl} size={64} style={styles.downloadedAlbumArt} />
                       <View style={styles.downloadedAlbumInfo}>
-                        <Text style={styles.downloadedAlbumTitle} numberOfLines={1}>{item.title}</Text>
-                        <Text style={styles.downloadedAlbumArtist} numberOfLines={1}>{item.artist}</Text>
-                        
+                        <Text style={[styles.downloadedAlbumTitle, { color: colors.text }]} numberOfLines={1}>
+                          {item.title}
+                        </Text>
+                        <Text style={[styles.downloadedAlbumArtist, { color: colors.textSecondary }]} numberOfLines={1}>
+                          {item.artist}
+                        </Text>
+
                         <View style={styles.downloadedAlbumBadgeRow}>
                           {isCompleted ? (
-                            <View style={styles.completedBadgePill}>
-                              <Ionicons name="checkmark-circle" size={13} color="#34C759" style={{ marginRight: 4 }} />
-                              <Text style={styles.completedBadgeText}>Completed • {totalCount} tracks</Text>
+                            <View style={[styles.completedBadgePill, { backgroundColor: colors.primarySurface }]}>
+                              <Ionicons
+                                name="checkmark-circle"
+                                size={13}
+                                color={palette.brandElectricViolet}
+                                style={{ marginRight: 4 }}
+                              />
+                              <Text
+                                style={[
+                                  styles.completedBadgeText,
+                                  { color: isDark ? palette.brandSoftLavender : palette.brandRoyalPurple },
+                                ]}
+                              >
+                                Completed • {totalCount} tracks
+                              </Text>
                             </View>
                           ) : isDownloading ? (
-                            <View style={styles.downloadingBadgePill}>
-                              <ActivityIndicator size="small" color="#0A84FF" style={{ marginRight: 4, transform: [{ scale: 0.7 }] }} />
-                              <Text style={styles.downloadingBadgeText}>Downloading ({downloadedCount}/{totalCount})</Text>
+                            <View style={[styles.downloadingBadgePill, { backgroundColor: colors.primarySurface }]}>
+                              <ActivityIndicator
+                                size="small"
+                                color={palette.brandElectricViolet}
+                                style={{ marginRight: 4, transform: [{ scale: 0.7 }] }}
+                              />
+                              <Text style={[styles.downloadingBadgeText, { color: palette.brandElectricViolet }]}>
+                                Downloading ({downloadedCount}/{totalCount})
+                              </Text>
                             </View>
                           ) : (
                             <View style={styles.partialBadgePill}>
-                              <Ionicons name="cloud-download-outline" size={13} color="#FF9500" style={{ marginRight: 4 }} />
-                              <Text style={styles.partialBadgeText}>Partially Downloaded ({downloadedCount}/{totalCount})</Text>
+                              <Ionicons name="cloud-download-outline" size={13} color={palette.amber} style={{ marginRight: 4 }} />
+                              <Text style={styles.partialBadgeText}>
+                                Partial ({downloadedCount}/{totalCount})
+                              </Text>
                             </View>
                           )}
                         </View>
                       </View>
 
-                      {/* Expand / Collapse Icon */}
                       <TouchableOpacity
                         style={styles.expandToggleBtn}
                         onPress={() => setExpandedAlbumId(isExpanded ? null : item.id)}
                       >
-                        <Ionicons 
-                          name={isExpanded ? "chevron-up" : "chevron-down"} 
-                          size={20} 
-                          color="#A1A1AA" 
+                        <Ionicons
+                          name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                          size={20}
+                          color={colors.textSecondary}
                         />
                       </TouchableOpacity>
 
-                      {/* Delete Album Button */}
                       <TouchableOpacity
                         style={styles.deleteAlbumBtn}
                         onPress={() => {
@@ -252,25 +294,28 @@ export const LibraryScreen = () => {
                               {
                                 text: 'Delete',
                                 style: 'destructive',
-                                onPress: () => removeDownloadedAlbum(item.id)
-                              }
+                                onPress: () => removeDownloadedAlbum(item.id),
+                              },
                             ]
                           );
                         }}
                       >
-                        <Ionicons name="trash-outline" size={18} color="#71717A" />
+                        <Ionicons name="trash-outline" size={18} color={colors.textMuted} />
                       </TouchableOpacity>
                     </TouchableOpacity>
 
-                    {/* Expandable Tracklist with Elegant Green Checkmarks */}
                     {isExpanded && item.tracks && item.tracks.length > 0 && (
-                      <View style={styles.albumTracklistContainer}>
-                        <View style={styles.tracklistHeaderRow}>
-                          <Text style={styles.tracklistHeaderText}>OFFLINE TRACKS ({item.tracks.length})</Text>
-                          <TouchableOpacity 
+                      <View style={[styles.albumTracklistContainer, { backgroundColor: colors.surface }]}>
+                        <View style={[styles.tracklistHeaderRow, { borderBottomColor: colors.border }]}>
+                          <Text style={[styles.tracklistHeaderText, { color: colors.textSecondary }]}>
+                            OFFLINE TRACKS ({item.tracks.length})
+                          </Text>
+                          <TouchableOpacity
                             onPress={() => navigation.navigate('AlbumDetail', { albumId: item.id, albumData: item })}
                           >
-                            <Text style={styles.openAlbumPageText}>Open Full Album →</Text>
+                            <Text style={[styles.openAlbumPageText, { color: palette.brandElectricViolet }]}>
+                              Open Full Album →
+                            </Text>
                           </TouchableOpacity>
                         </View>
 
@@ -281,38 +326,57 @@ export const LibraryScreen = () => {
                           return (
                             <TouchableOpacity
                               key={`alb-track-${track.id}-${tIdx}`}
-                              style={[styles.albumTrackRow, isPlayingThis && styles.albumTrackRowPlaying]}
+                              style={[
+                                styles.albumTrackRow,
+                                isPlayingThis && { backgroundColor: colors.primarySurface, borderRadius: 8 },
+                              ]}
                               activeOpacity={0.7}
                               onPress={() => playTrack(track, { source: 'album', id: item.id, tracks: item.tracks })}
                             >
-                              <Text style={[styles.albumTrackNum, isPlayingThis && { color: '#0A84FF' }]}>
+                              <Text
+                                style={[
+                                  styles.albumTrackNum,
+                                  { color: isPlayingThis ? palette.brandElectricViolet : colors.textMuted },
+                                ]}
+                              >
                                 {track.trackNumber || tIdx + 1}
                               </Text>
 
                               <View style={styles.albumTrackInfo}>
-                                <Text 
-                                  style={[styles.albumTrackTitle, isPlayingThis && { color: '#0A84FF', fontWeight: '700' }]} 
+                                <Text
+                                  style={[
+                                    styles.albumTrackTitle,
+                                    {
+                                      color: isPlayingThis
+                                        ? isDark
+                                          ? palette.brandSoftLavender
+                                          : palette.brandRoyalPurple
+                                        : colors.text,
+                                    },
+                                    isPlayingThis && { fontWeight: '700' },
+                                  ]}
                                   numberOfLines={1}
                                 >
                                   {track.title}
                                 </Text>
-                                <Text style={styles.albumTrackArtist} numberOfLines={1}>
+                                <Text style={[styles.albumTrackArtist, { color: colors.textSecondary }]} numberOfLines={1}>
                                   {track.artist}
                                 </Text>
                               </View>
 
-                              {/* Elegant Small Green Checkmark (Strictly verified downloads only) */}
                               {isDownloadedTrack ? (
                                 <View style={styles.downloadGreenCheck}>
-                                  <Ionicons name="checkmark-circle" size={17} color="#34C759" />
+                                  <Ionicons name="checkmark-circle" size={17} color={palette.brandElectricViolet} />
                                 </View>
                               ) : (
                                 <View style={styles.downloadGreenCheck}>
-                                  <Ionicons name="cloud-offline-outline" size={17} color="#71717A" />
+                                  <Ionicons name="cloud-offline-outline" size={17} color={colors.textMuted} />
                                 </View>
                               )}
 
-                              <Text style={styles.albumTrackDuration}>{track.duration || '3:30'}</Text>
+                              <Text style={[styles.albumTrackDuration, { color: colors.textMuted }]}>
+                                {track.duration || '3:30'}
+                              </Text>
                             </TouchableOpacity>
                           );
                         })}
@@ -330,59 +394,75 @@ export const LibraryScreen = () => {
               }
             />
           ) : currentView === 'stats' ? (
-            /* Listening Stats Screen (Video 2, 00:10) */
-            <ScrollView 
-              contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 100 }}
+            /* Listening Stats Screen */
+            <ScrollView
+              contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 110 }}
               showsVerticalScrollIndicator={false}
             >
-              <View style={styles.timeFilterRow}>
-                {(['Week', 'Month', 'Year'] as const).map((tab) => (
-                  <TouchableOpacity 
-                    key={tab} 
-                    style={[styles.timeFilterPill, statsPeriod === tab && styles.timeFilterPillActive]}
-                    onPress={() => setStatsPeriod(tab)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={[styles.timeFilterText, statsPeriod === tab && styles.timeFilterTextActive]}>{tab}</Text>
-                  </TouchableOpacity>
-                ))}
+              <View style={[styles.timeFilterRow, { backgroundColor: colors.surface }]}>
+                {(['Week', 'Month', 'Year'] as const).map(tab => {
+                  const active = statsPeriod === tab;
+                  return (
+                    <TouchableOpacity
+                      key={tab}
+                      style={[
+                        styles.timeFilterPill,
+                        active && { backgroundColor: palette.brandRoyalPurple },
+                      ]}
+                      onPress={() => setStatsPeriod(tab)}
+                      activeOpacity={0.7}
+                    >
+                      <Text
+                        style={[
+                          styles.timeFilterText,
+                          { color: active ? '#FFFFFF' : colors.textSecondary },
+                        ]}
+                      >
+                        {tab}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
 
               {/* Metric Cards Row */}
               <View style={styles.metricRow}>
-                <View style={styles.metricCard}>
-                  <Ionicons name="headset" size={24} color="#0A84FF" />
-                  <Text style={styles.metricValue}>{currentStats.listened}</Text>
-                  <Text style={styles.metricLabel}>Listened</Text>
+                <View style={[styles.metricCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                  <Ionicons name="headset" size={24} color={palette.brandElectricViolet} />
+                  <Text style={[styles.metricValue, { color: colors.text }]}>{currentStats.listened}</Text>
+                  <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Listened</Text>
                 </View>
 
-                <View style={styles.metricCard}>
-                  <Ionicons name="flame" size={24} color="#FF9500" />
-                  <Text style={styles.metricValue}>{currentStats.streak}</Text>
-                  <Text style={styles.metricLabel}>Day streak</Text>
+                <View style={[styles.metricCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                  <Ionicons name="flame" size={24} color={palette.amber} />
+                  <Text style={[styles.metricValue, { color: colors.text }]}>{currentStats.streak}</Text>
+                  <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Day streak</Text>
                 </View>
               </View>
 
               {/* Activity Chart Card */}
-              <View style={styles.chartCard}>
+              <View style={[styles.chartCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                 <View style={styles.chartHeader}>
-                  <Text style={styles.chartTitle}>Activity ({statsPeriod})</Text>
-                  <Text style={styles.chartAvg}>{currentStats.avg}</Text>
+                  <Text style={[styles.chartTitle, { color: colors.text }]}>Activity ({statsPeriod})</Text>
+                  <Text style={[styles.chartAvg, { color: colors.textSecondary }]}>{currentStats.avg}</Text>
                 </View>
 
                 <View style={styles.barsContainer}>
                   {currentStats.bars.map((bar, i) => (
                     <View key={i} style={styles.barCol}>
-                      <View style={styles.barTrack}>
-                        <View style={[styles.barFill, { height: `${bar.h}%` }]} />
+                      <View style={[styles.barTrack, { backgroundColor: colors.border }]}>
+                        <BrandGradient
+                          horizontal={false}
+                          style={[styles.barFill, { height: `${bar.h}%` }]}
+                        />
                       </View>
-                      <Text style={styles.dayLabel}>{bar.day}</Text>
+                      <Text style={[styles.dayLabel, { color: colors.textMuted }]}>{bar.day}</Text>
                     </View>
                   ))}
                 </View>
               </View>
 
-              <Text style={styles.sectionHeading}>Top songs - all time</Text>
+              <Text style={[styles.sectionHeading, { color: colors.text }]}>Top songs - all time</Text>
               {history.slice(0, 5).map((track, i) => (
                 <TrackRow
                   key={`stat-${track.id}-${i}`}
@@ -398,129 +478,122 @@ export const LibraryScreen = () => {
             /* Track List Sub-view with Play & Shuffle Pills */
             <FlatList
               data={subViewData}
-              keyExtractor={(item, index) => `${item.id}-${index}`}
-              contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}
+              keyExtractor={(item, index) => `${item.id}-${item._downloadFormat || 'audio'}-${index}`}
+              contentContainerStyle={{ paddingBottom: insets.bottom + 110 }}
               ListHeaderComponent={
                 <View style={styles.actionPillsContainer}>
-                  <TouchableOpacity 
-                    style={styles.bigActionPill}
+                  <TouchableOpacity
+                    style={styles.bigActionPillWrap}
                     onPress={handlePlayAll}
-                    activeOpacity={0.8}
+                    activeOpacity={0.85}
                   >
-                    <Ionicons name="play" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
-                    <Text style={styles.bigActionText}>Play</Text>
+                    <BrandGradient style={styles.bigActionPillPrimary}>
+                      <Ionicons name="play" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+                      <Text style={styles.bigActionText}>Play</Text>
+                    </BrandGradient>
                   </TouchableOpacity>
 
-                  <TouchableOpacity 
-                    style={styles.bigActionPill}
+                  <TouchableOpacity
+                    style={[
+                      styles.bigActionPill,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}
                     onPress={handleShufflePlay}
                     activeOpacity={0.8}
                   >
-                    <Ionicons name="shuffle" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
-                    <Text style={styles.bigActionText}>Shuffle</Text>
+                    <Ionicons
+                      name="shuffle"
+                      size={18}
+                      color={isDark ? palette.brandSoftLavender : palette.brandRoyalPurple}
+                      style={{ marginRight: 6 }}
+                    />
+                    <Text style={[styles.bigActionText, { color: colors.text }]}>Shuffle</Text>
                   </TouchableOpacity>
                 </View>
               }
               renderItem={({ item }) => (
-                <TrackRow 
-                  title={item.title || "Unknown"} 
-                  artist={item.artist || "Unknown"} 
-                  artworkUrl={item.artworkUrl} 
-                  onPress={() => playTrack(item, { source: 'library', tracks: subViewData })} 
+                <TrackRow
+                  title={
+                    item._downloadFormat && String(item._downloadFormat).startsWith('mp4')
+                      ? `${item.title || 'Unknown'} [Video]`
+                      : item.title || 'Unknown'
+                  }
+                  artist={item.artist || 'Unknown'}
+                  artworkUrl={item.artworkUrl}
+                  onPress={() => {
+                    if (item._downloadFormat && String(item._downloadFormat).startsWith('mp4')) {
+                      navigation.navigate('Video', { track: item });
+                    } else {
+                      playTrack(item, { source: 'library', tracks: subViewData });
+                    }
+                  }}
                   onOptionsPress={() => setSelectedTrack(item)}
-                  onArtistPress={item.artist ? () => navigation.navigate('Artist', { artistName: item.artist, channelId: item.channelId }) : undefined}
+                  onArtistPress={
+                    item.artist
+                      ? () =>
+                          navigation.navigate('Artist', {
+                            artistName: item.artist,
+                            channelId: item.channelId,
+                          })
+                      : undefined
+                  }
                 />
               )}
               ListEmptyComponent={
-                <EmptyState 
-                  icon="musical-notes-outline" 
-                  title={`No ${subViewTitle} Yet`} 
-                  subtitle="Tracks will appear here once added or played." 
+                <EmptyState
+                  icon="musical-notes-outline"
+                  title={`No ${subViewTitle} Yet`}
+                  subtitle="Tracks will appear here once added or played."
                 />
               }
             />
           )}
         </View>
       ) : (
-        /* Main Library Screen (Video 2, 00:06) */
+        /* Main Library Screen */
         <ScrollView
           style={styles.mainScroll}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 110, paddingHorizontal: 16 }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 120, paddingHorizontal: 16 }}
           showsVerticalScrollIndicator={false}
         >
           {/* Header */}
           <View style={styles.mainHeader}>
-            <Text style={styles.mainHeaderTitle}>Library</Text>
-            
+            <Text style={[styles.mainHeaderTitle, { color: colors.text }]}>Library</Text>
+
             <View style={styles.headerRightActions}>
-              <TouchableOpacity 
-                style={styles.iconCircleBtn}
+              <TouchableOpacity
+                style={[styles.iconCircleBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
                 onPress={() => setShowSortMenu(true)}
                 activeOpacity={0.7}
+                accessibilityLabel="Sort library"
               >
-                <Ionicons name="swap-vertical" size={20} color="#FFFFFF" />
+                <Ionicons name="swap-vertical" size={19} color={colors.text} />
               </TouchableOpacity>
 
-              <TouchableOpacity 
-                style={[styles.iconCircleBtn, { marginLeft: 10 }]}
+              <TouchableOpacity
+                style={[
+                  styles.iconCircleBtn,
+                  { marginLeft: 10, backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
                 onPress={() => navigation.navigate('Settings')}
                 activeOpacity={0.7}
+                accessibilityLabel="Open Settings"
               >
-                <Ionicons name="person" size={18} color="#FFFFFF" />
+                <Ionicons name="settings-outline" size={19} color={colors.text} />
               </TouchableOpacity>
             </View>
           </View>
-
-          {/* Sort Menu Modal */}
-          <Modal
-            visible={showSortMenu}
-            transparent
-            animationType="fade"
-            onRequestClose={() => setShowSortMenu(false)}
-          >
-            <TouchableWithoutFeedback onPress={() => setShowSortMenu(false)}>
-              <View style={styles.modalOverlay}>
-                <View style={[styles.sortPopup, { top: insets.top + 50 }]}>
-                  <TouchableOpacity 
-                    style={styles.sortItem}
-                    onPress={() => { setSortBy('recent'); setShowSortMenu(false); }}
-                  >
-                    {sortBy === 'recent' && <Ionicons name="checkmark" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />}
-                    <Text style={[styles.sortItemText, sortBy !== 'recent' && { marginLeft: 24 }]}>Recently Added</Text>
-                  </TouchableOpacity>
-
-                  <View style={styles.sortDivider} />
-
-                  <TouchableOpacity 
-                    style={styles.sortItem}
-                    onPress={() => { setSortBy('title'); setShowSortMenu(false); }}
-                  >
-                    {sortBy === 'title' && <Ionicons name="checkmark" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />}
-                    <Text style={[styles.sortItemText, sortBy !== 'title' && { marginLeft: 24 }]}>Title</Text>
-                  </TouchableOpacity>
-
-                  <View style={styles.sortDivider} />
-
-                  <TouchableOpacity 
-                    style={styles.sortItem}
-                    onPress={() => { setSortBy('artist'); setShowSortMenu(false); }}
-                  >
-                    {sortBy === 'artist' && <Ionicons name="checkmark" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />}
-                    <Text style={[styles.sortItemText, sortBy !== 'artist' && { marginLeft: 24 }]}>Artist</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            </TouchableWithoutFeedback>
-          </Modal>
 
           {/* Offline Mode Banner if active */}
           {isOfflineOnly && (
             <View style={styles.offlineBanner}>
               <View style={styles.offlineBannerLeft}>
-                <Ionicons name="cloud-offline" size={20} color="#FF9500" style={{ marginRight: 8 }} />
+                <Ionicons name="cloud-offline" size={20} color={palette.amber} style={{ marginRight: 8 }} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.offlineBannerTitle}>Offline Mode Active</Text>
-                  <Text style={styles.offlineBannerSubtitle}>Showing downloaded library items</Text>
+                  <Text style={[styles.offlineBannerSubtitle, { color: colors.textSecondary }]}>
+                    Showing downloaded library items
+                  </Text>
                 </View>
               </View>
               <TouchableOpacity onPress={() => setOfflineOnly(false)} style={styles.offlineBannerBtn}>
@@ -529,134 +602,114 @@ export const LibraryScreen = () => {
             </View>
           )}
 
-          {/* Grouped iOS-Style Menu Card */}
-          <View style={styles.groupedCard}>
-            {/* 1. Liked Songs */}
-            <TouchableOpacity 
-              style={styles.menuRow}
-              onPress={() => setCurrentView('favorites')}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.iconSquare, { backgroundColor: '#FF2D55' }]}>
+          {/* Grouped Menu Card */}
+          <View style={[styles.groupedCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <TouchableOpacity style={styles.menuRow} onPress={() => setCurrentView('favorites')} activeOpacity={0.7}>
+              <View style={[styles.iconSquare, { backgroundColor: palette.libraryIconColors.liked }]}>
                 <Ionicons name="heart" size={18} color="#FFFFFF" />
               </View>
-              <Text style={styles.menuTitle}>Liked Songs</Text>
-              {favorites.length > 0 && <Text style={styles.menuBadge}>{favorites.length}</Text>}
-              <Ionicons name="chevron-forward" size={18} color="#71717A" />
+              <Text style={[styles.menuTitle, { color: colors.text }]}>Liked Songs</Text>
+              {favorites.length > 0 && (
+                <Text style={[styles.menuBadge, { color: colors.textSecondary }]}>{favorites.length}</Text>
+              )}
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
             </TouchableOpacity>
 
-            <View style={styles.menuDivider} />
+            <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
 
-            {/* 2. Downloads */}
-            <TouchableOpacity 
-              style={styles.menuRow}
-              onPress={() => setCurrentView('downloads')}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.iconSquare, { backgroundColor: '#007AFF' }]}>
+            <TouchableOpacity style={styles.menuRow} onPress={() => setCurrentView('downloads')} activeOpacity={0.7}>
+              <View style={[styles.iconSquare, { backgroundColor: palette.libraryIconColors.downloads }]}>
                 <Ionicons name="arrow-down" size={18} color="#FFFFFF" />
               </View>
-              <Text style={styles.menuTitle}>Downloads</Text>
-              {offlineTracks.length > 0 && <Text style={styles.menuBadge}>{offlineTracks.length}</Text>}
-              <Ionicons name="chevron-forward" size={18} color="#71717A" />
+              <Text style={[styles.menuTitle, { color: colors.text }]}>Downloads</Text>
+              {offlineTracks.length > 0 && (
+                <Text style={[styles.menuBadge, { color: colors.textSecondary }]}>{offlineTracks.length}</Text>
+              )}
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
             </TouchableOpacity>
 
-            <View style={styles.menuDivider} />
+            <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
 
-            {/* 3. Downloaded Albums (Part 4) */}
-            <TouchableOpacity 
+            <TouchableOpacity
               style={styles.menuRow}
               onPress={() => setCurrentView('downloaded_albums')}
               activeOpacity={0.7}
             >
-              <View style={[styles.iconSquare, { backgroundColor: '#5856D6' }]}>
+              <View style={[styles.iconSquare, { backgroundColor: palette.libraryIconColors.downloadedAlbums }]}>
                 <Ionicons name="disc" size={18} color="#FFFFFF" />
               </View>
-              <Text style={styles.menuTitle}>Downloaded Albums</Text>
-              {downloadedAlbums.length > 0 && <Text style={styles.menuBadge}>{downloadedAlbums.length}</Text>}
-              <Ionicons name="chevron-forward" size={18} color="#71717A" />
+              <Text style={[styles.menuTitle, { color: colors.text }]}>Downloaded Albums</Text>
+              {downloadedAlbums.length > 0 && (
+                <Text style={[styles.menuBadge, { color: colors.textSecondary }]}>{downloadedAlbums.length}</Text>
+              )}
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
             </TouchableOpacity>
 
-            <View style={styles.menuDivider} />
+            <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
 
-            {/* 3. Ready Offline */}
-            <TouchableOpacity 
-              style={styles.menuRow}
-              onPress={() => setCurrentView('offline')}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.iconSquare, { backgroundColor: '#34C759' }]}>
+            <TouchableOpacity style={styles.menuRow} onPress={() => setCurrentView('offline')} activeOpacity={0.7}>
+              <View style={[styles.iconSquare, { backgroundColor: palette.libraryIconColors.readyOffline }]}>
                 <Ionicons name="airplane" size={17} color="#FFFFFF" />
               </View>
-              <Text style={styles.menuTitle}>Ready Offline</Text>
-              <Ionicons name="chevron-forward" size={18} color="#71717A" />
+              <Text style={[styles.menuTitle, { color: colors.text }]}>Ready Offline</Text>
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
             </TouchableOpacity>
 
-            <View style={styles.menuDivider} />
+            <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
 
-            {/* 4. Recently Played */}
-            <TouchableOpacity 
-              style={styles.menuRow}
-              onPress={() => setCurrentView('recent')}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.iconSquare, { backgroundColor: '#FF9500' }]}>
+            <TouchableOpacity style={styles.menuRow} onPress={() => setCurrentView('recent')} activeOpacity={0.7}>
+              <View style={[styles.iconSquare, { backgroundColor: palette.libraryIconColors.recent }]}>
                 <Ionicons name="time" size={18} color="#FFFFFF" />
               </View>
-              <Text style={styles.menuTitle}>Recently Played</Text>
-              {history.length > 0 && <Text style={styles.menuBadge}>{history.length}</Text>}
-              <Ionicons name="chevron-forward" size={18} color="#71717A" />
+              <Text style={[styles.menuTitle, { color: colors.text }]}>Recently Played</Text>
+              {history.length > 0 && (
+                <Text style={[styles.menuBadge, { color: colors.textSecondary }]}>{history.length}</Text>
+              )}
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
             </TouchableOpacity>
 
-            <View style={styles.menuDivider} />
+            <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
 
-            {/* 5. History */}
-            <TouchableOpacity 
-              style={styles.menuRow}
-              onPress={() => setCurrentView('history')}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.iconSquare, { backgroundColor: '#FF6B22' }]}>
+            <TouchableOpacity style={styles.menuRow} onPress={() => setCurrentView('history')} activeOpacity={0.7}>
+              <View style={[styles.iconSquare, { backgroundColor: palette.libraryIconColors.history }]}>
                 <Ionicons name="refresh" size={18} color="#FFFFFF" />
               </View>
-              <Text style={styles.menuTitle}>History</Text>
-              <Ionicons name="chevron-forward" size={18} color="#71717A" />
+              <Text style={[styles.menuTitle, { color: colors.text }]}>History</Text>
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
             </TouchableOpacity>
 
-            <View style={styles.menuDivider} />
+            <View style={[styles.menuDivider, { backgroundColor: colors.border }]} />
 
-            {/* 6. Listening Stats */}
-            <TouchableOpacity 
-              style={styles.menuRow}
-              onPress={() => setCurrentView('stats')}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.iconSquare, { backgroundColor: '#30B0C7' }]}>
+            <TouchableOpacity style={styles.menuRow} onPress={() => setCurrentView('stats')} activeOpacity={0.7}>
+              <View style={[styles.iconSquare, { backgroundColor: palette.libraryIconColors.stats }]}>
                 <Ionicons name="bar-chart" size={18} color="#FFFFFF" />
               </View>
-              <Text style={styles.menuTitle}>Listening Stats</Text>
-              <Ionicons name="chevron-forward" size={18} color="#71717A" />
+              <Text style={[styles.menuTitle, { color: colors.text }]}>Listening Stats</Text>
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
 
           {/* "Your Playlists" Section */}
           <View style={styles.playlistsSection}>
-            <Text style={styles.playlistsSectionTitle}>Your Playlists</Text>
+            <Text style={[styles.playlistsSectionTitle, { color: colors.text }]}>Your Playlists</Text>
 
             <View style={styles.playlistCardsRow}>
-              {/* "+ New Playlist" Card */}
-              <TouchableOpacity 
+              <TouchableOpacity
                 style={styles.newPlaylistCard}
                 onPress={handleCreatePlaylist}
                 activeOpacity={0.8}
               >
-                <View style={styles.newPlaylistIconBox}>
-                  <Ionicons name="add" size={36} color="#7C5CFC" />
+                <View
+                  style={[
+                    styles.newPlaylistIconBox,
+                    { backgroundColor: colors.surface, borderColor: colors.primaryBorder },
+                  ]}
+                >
+                  <Ionicons name="add" size={36} color={palette.brandElectricViolet} />
                 </View>
-                <Text style={styles.newPlaylistLabel}>New Playlist</Text>
+                <Text style={[styles.newPlaylistLabel, { color: colors.text }]}>New Playlist</Text>
               </TouchableOpacity>
 
-              {/* User Custom Playlists */}
               {sortedPlaylists.map((pl) => (
                 <TouchableOpacity
                   key={pl.id}
@@ -668,23 +721,117 @@ export const LibraryScreen = () => {
                       `Are you sure you want to delete "${pl.name}"?`,
                       [
                         { text: 'Cancel', style: 'cancel' },
-                        { text: 'Delete', style: 'destructive', onPress: () => deletePlaylist(pl.id) }
+                        { text: 'Delete', style: 'destructive', onPress: () => deletePlaylist(pl.id) },
                       ]
                     );
                   }}
                   activeOpacity={0.8}
                 >
-                  <View style={styles.userPlaylistCover}>
+                  <BrandGradient horizontal={false} style={styles.userPlaylistCover}>
                     <Ionicons name="musical-notes" size={32} color="#FFFFFF" />
-                  </View>
-                  <Text style={styles.userPlaylistName} numberOfLines={1}>{pl.name}</Text>
-                  <Text style={styles.userPlaylistCount}>{pl.tracks.length} tracks</Text>
+                  </BrandGradient>
+                  <Text style={[styles.userPlaylistName, { color: colors.text }]} numberOfLines={1}>
+                    {pl.name}
+                  </Text>
+                  <Text style={[styles.userPlaylistCount, { color: colors.textSecondary }]}>
+                    {pl.tracks.length} tracks
+                  </Text>
                 </TouchableOpacity>
               ))}
             </View>
           </View>
         </ScrollView>
       )}
+
+      {/* Sort Menu Modal (Shared across Main Library & Sub-views) */}
+      <Modal
+        visible={showSortMenu}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowSortMenu(false)}
+      >
+        <TouchableWithoutFeedback onPress={() => setShowSortMenu(false)}>
+          <View style={styles.modalOverlay}>
+            <View
+              style={[
+                styles.sortPopup,
+                {
+                  top: insets.top + 52,
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <TouchableOpacity
+                style={styles.sortItem}
+                onPress={() => {
+                  setSortBy('recent');
+                  setShowSortMenu(false);
+                }}
+              >
+                {sortBy === 'recent' && (
+                  <Ionicons name="checkmark" size={16} color={palette.brandElectricViolet} style={{ marginRight: 8 }} />
+                )}
+                <Text
+                  style={[
+                    styles.sortItemText,
+                    { color: colors.text },
+                    sortBy !== 'recent' && { marginLeft: 24 },
+                  ]}
+                >
+                  Recently Added
+                </Text>
+              </TouchableOpacity>
+
+              <View style={[styles.sortDivider, { backgroundColor: colors.border }]} />
+
+              <TouchableOpacity
+                style={styles.sortItem}
+                onPress={() => {
+                  setSortBy('title');
+                  setShowSortMenu(false);
+                }}
+              >
+                {sortBy === 'title' && (
+                  <Ionicons name="checkmark" size={16} color={palette.brandElectricViolet} style={{ marginRight: 8 }} />
+                )}
+                <Text
+                  style={[
+                    styles.sortItemText,
+                    { color: colors.text },
+                    sortBy !== 'title' && { marginLeft: 24 },
+                  ]}
+                >
+                  Title
+                </Text>
+              </TouchableOpacity>
+
+              <View style={[styles.sortDivider, { backgroundColor: colors.border }]} />
+
+              <TouchableOpacity
+                style={styles.sortItem}
+                onPress={() => {
+                  setSortBy('artist');
+                  setShowSortMenu(false);
+                }}
+              >
+                {sortBy === 'artist' && (
+                  <Ionicons name="checkmark" size={16} color={palette.brandElectricViolet} style={{ marginRight: 8 }} />
+                )}
+                <Text
+                  style={[
+                    styles.sortItemText,
+                    { color: colors.text },
+                    sortBy !== 'artist' && { marginLeft: 24 },
+                  ]}
+                >
+                  Artist
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
 
       {/* New Playlist Modal (Cross-platform iOS & Android) */}
       <Modal
@@ -696,13 +843,22 @@ export const LibraryScreen = () => {
         <TouchableWithoutFeedback onPress={() => setShowNewPlaylistModal(false)}>
           <View style={styles.modalOverlay}>
             <TouchableWithoutFeedback>
-              <View style={styles.createModalCard}>
-                <Text style={styles.createModalTitle}>New Playlist</Text>
-                <Text style={styles.createModalSubtitle}>Enter a name for your playlist</Text>
+              <View style={[styles.createModalCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <Text style={[styles.createModalTitle, { color: colors.text }]}>New Playlist</Text>
+                <Text style={[styles.createModalSubtitle, { color: colors.textSecondary }]}>
+                  Enter a name for your playlist
+                </Text>
                 <TextInput
-                  style={styles.createModalInput}
+                  style={[
+                    styles.createModalInput,
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      color: colors.text,
+                      borderColor: colors.border,
+                    },
+                  ]}
                   placeholder="Playlist Name"
-                  placeholderTextColor="#8E8E93"
+                  placeholderTextColor={colors.textMuted}
                   value={newPlaylistName}
                   onChangeText={setNewPlaylistName}
                   autoFocus
@@ -710,20 +866,20 @@ export const LibraryScreen = () => {
                   returnKeyType="done"
                 />
                 <View style={styles.createModalBtnRow}>
-                  <TouchableOpacity 
-                    style={[styles.createModalBtn, styles.createModalBtnCancel]}
+                  <TouchableOpacity
+                    style={[styles.createModalBtn, { backgroundColor: colors.surfaceElevated }]}
                     onPress={() => {
                       setNewPlaylistName('');
                       setShowNewPlaylistModal(false);
                     }}
                   >
-                    <Text style={styles.createModalBtnTextCancel}>Cancel</Text>
+                    <Text style={[styles.createModalBtnTextCancel, { color: colors.textSecondary }]}>Cancel</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity 
-                    style={[styles.createModalBtn, styles.createModalBtnConfirm]}
+                  <TouchableOpacity
+                    style={[styles.createModalBtn, { backgroundColor: palette.brandRoyalPurple }]}
                     onPress={handleConfirmCreatePlaylist}
                   >
-                    <Text style={styles.createModalBtnTextConfirm}>Create</Text>
+                    <Text style={[styles.createModalBtnTextConfirm, { color: '#FFFFFF' }]}>Create</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -930,6 +1086,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
+  bigActionPillWrap: {
+    flex: 1,
+    borderRadius: 22,
+    overflow: 'hidden',
+  },
+  bigActionPillPrimary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 44,
+    borderRadius: 22,
+  },
   bigActionPill: {
     flex: 1,
     flexDirection: 'row',
@@ -938,7 +1106,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#1C1C1E',
     height: 44,
     borderRadius: 22,
-    borderWidth: 0.5,
+    borderWidth: 0.75,
     borderColor: 'rgba(255, 255, 255, 0.12)',
   },
   bigActionText: {
@@ -1035,7 +1203,6 @@ const styles = StyleSheet.create({
   },
   barFill: {
     width: 8,
-    backgroundColor: '#0A84FF',
     borderRadius: 4,
   },
   dayLabel: {
@@ -1167,13 +1334,11 @@ const styles = StyleSheet.create({
   downloadingBadgePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(10, 132, 255, 0.15)',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
   },
   downloadingBadgeText: {
-    color: '#0A84FF',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -1259,7 +1424,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   openAlbumPageText: {
-    color: '#0A84FF',
     fontSize: 12,
     fontWeight: '600',
   },

@@ -17,6 +17,8 @@ import { useOffline } from '../context/OfflineContext';
 import { Artwork } from '../components/Artwork';
 import { TrackOptionsSheet } from '../components/TrackOptionsSheet';
 import { ActionSheet } from '../components/ActionSheet';
+import { useTheme } from '../theme/useTheme';
+import { BrandGradient } from '../components/BrandGradient';
 import { API_URL, fetchWithTimeout } from '../config/api';
 
 const { width } = Dimensions.get('window');
@@ -25,6 +27,7 @@ const ARTWORK_SIZE = Math.min(width * 0.58, 240);
 export const AlbumDetailScreen = ({ route, navigation }: any) => {
   const { albumId, albumData } = route.params || {};
   const insets = useSafeAreaInsets();
+  const { colors, palette, isDark } = useTheme();
   const { playTrack, currentTrack } = useAudio();
   const {
     isOfflineOnly,
@@ -173,37 +176,52 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
         </View>
 
         {/* Album Metadata */}
-        <Text style={styles.albumTitle} numberOfLines={2}>{album.title}</Text>
-        
-        <TouchableOpacity 
+        <Text style={[styles.albumTitle, { color: colors.text }]} numberOfLines={2}>
+          {album.title}
+        </Text>
+
+        <TouchableOpacity
           onPress={() => navigation.navigate('Artist', { artistName: album.artist })}
           activeOpacity={0.7}
         >
-          <Text style={styles.artistName} numberOfLines={1}>{album.artist}</Text>
+          <Text style={[styles.artistName, { color: palette.brandElectricViolet }]} numberOfLines={1}>
+            {album.artist}
+          </Text>
         </TouchableOpacity>
 
-        <Text style={styles.albumSubMeta}>
-          {album.type || 'Album'} • {album.releaseYear || '2024'} • {album.trackCount || tracks.length} tracks{album.totalDuration ? ` • ${album.totalDuration}` : ''}
+        <Text style={[styles.albumSubMeta, { color: colors.textSecondary }]}>
+          {album.type || 'Album'} • {album.releaseYear || '2024'} • {album.trackCount || tracks.length} tracks
+          {album.totalDuration ? ` • ${album.totalDuration}` : ''}
         </Text>
 
         {/* Play All & Shuffle Buttons Row */}
         <View style={styles.playbackButtonsRow}>
           <TouchableOpacity
-            style={styles.playAllButton}
+            style={styles.playAllWrap}
             onPress={handlePlayAll}
-            activeOpacity={0.8}
+            activeOpacity={0.85}
           >
-            <Ionicons name="play" size={20} color="#000000" style={{ marginRight: 6 }} />
-            <Text style={styles.playAllText}>Play All</Text>
+            <BrandGradient style={styles.playAllButton}>
+              <Ionicons name="play" size={19} color="#FFFFFF" style={{ marginRight: 6 }} />
+              <Text style={styles.playAllText}>Play All</Text>
+            </BrandGradient>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.shuffleButton}
+            style={[
+              styles.shuffleButton,
+              { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 0.75 },
+            ]}
             onPress={handleShuffle}
             activeOpacity={0.8}
           >
-            <Ionicons name="shuffle" size={20} color="#FFFFFF" style={{ marginRight: 6 }} />
-            <Text style={styles.shuffleText}>Shuffle</Text>
+            <Ionicons
+              name="shuffle"
+              size={19}
+              color={isDark ? palette.brandSoftLavender : palette.brandRoyalPurple}
+              style={{ marginRight: 6 }}
+            />
+            <Text style={[styles.shuffleText, { color: colors.text }]}>Shuffle</Text>
           </TouchableOpacity>
         </View>
 
@@ -212,93 +230,131 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
           <TouchableOpacity
             style={[
               styles.downloadAlbumBtn,
-              isCompleted && styles.downloadAlbumBtnCompleted,
-              isDownloading && styles.downloadAlbumBtnDownloading
+              { backgroundColor: colors.surface, borderColor: colors.border },
+              (isCompleted || isDownloading) && {
+                backgroundColor: colors.primarySurface,
+                borderColor: colors.primaryBorder,
+              },
             ]}
             onPress={handleDownloadAlbum}
             activeOpacity={0.85}
           >
             {isDownloading ? (
               <>
-                <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 8 }} />
-                <Text style={styles.downloadAlbumText}>
-                  Downloading... ({currentAlbumProgress?.current || albumStatus.count}/{currentAlbumProgress?.total || albumStatus.total})
+                <ActivityIndicator size="small" color={palette.brandElectricViolet} style={{ marginRight: 8 }} />
+                <Text style={[styles.downloadAlbumText, { color: colors.text }]}>
+                  Downloading... ({currentAlbumProgress?.current || albumStatus.count}/
+                  {currentAlbumProgress?.total || albumStatus.total})
                 </Text>
               </>
             ) : isCompleted ? (
               <>
-                <Ionicons name="checkmark-circle" size={20} color="#34C759" style={{ marginRight: 8 }} />
-                <Text style={[styles.downloadAlbumText, { color: '#34C759' }]}>Completely Downloaded</Text>
+                <Ionicons
+                  name="checkmark-circle"
+                  size={20}
+                  color={palette.brandElectricViolet}
+                  style={{ marginRight: 8 }}
+                />
+                <Text
+                  style={[
+                    styles.downloadAlbumText,
+                    { color: isDark ? palette.brandSoftLavender : palette.brandRoyalPurple },
+                  ]}
+                >
+                  Downloaded Offline
+                </Text>
               </>
             ) : isPartial ? (
               <>
-                <Ionicons name="cloud-download-outline" size={20} color="#FF9500" style={{ marginRight: 8 }} />
-                <Text style={[styles.downloadAlbumText, { color: '#FF9500' }]}>
+                <Ionicons name="cloud-download-outline" size={20} color={palette.amber} style={{ marginRight: 8 }} />
+                <Text style={[styles.downloadAlbumText, { color: palette.amber }]}>
                   Resume Download ({albumStatus.count}/{albumStatus.total})
                 </Text>
               </>
             ) : (
               <>
-                <Ionicons name="arrow-down-circle-outline" size={20} color="#FFFFFF" style={{ marginRight: 8 }} />
-                <Text style={styles.downloadAlbumText}>Download Entire Album</Text>
+                <Ionicons
+                  name="arrow-down-circle-outline"
+                  size={20}
+                  color={colors.text}
+                  style={{ marginRight: 8 }}
+                />
+                <Text style={[styles.downloadAlbumText, { color: colors.text }]}>
+                  Download Entire Album
+                </Text>
               </>
             )}
           </TouchableOpacity>
 
-          {/* Share Button */}
-          <TouchableOpacity style={styles.iconCircleBtn} onPress={handleShareAlbum} activeOpacity={0.7}>
-            <Ionicons name="share-outline" size={20} color="#FFFFFF" />
+          <TouchableOpacity
+            style={[
+              styles.iconCircleBtn,
+              { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 0.75 },
+            ]}
+            onPress={handleShareAlbum}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="share-outline" size={20} color={colors.text} />
           </TouchableOpacity>
         </View>
 
         {/* Live Download Progress Card */}
         {isDownloading && currentAlbumProgress && (
-          <View style={styles.progressCard}>
+          <View style={[styles.progressCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <View style={styles.progressCardHeader}>
-              <Text style={styles.progressAlbumTitle} numberOfLines={1}>Downloading {album.title}</Text>
-              <Text style={styles.progressNumbers}>
+              <Text style={[styles.progressAlbumTitle, { color: colors.text }]} numberOfLines={1}>
+                Downloading {album.title}
+              </Text>
+              <Text style={[styles.progressNumbers, { color: palette.brandElectricViolet }]}>
                 {currentAlbumProgress.current} / {currentAlbumProgress.total} Tracks
               </Text>
             </View>
-            <View style={styles.progressBarTrack}>
-              <View style={[styles.progressBarFill, { width: `${currentAlbumProgress.percent}%` }]} />
+            <View style={[styles.progressBarTrack, { backgroundColor: colors.border }]}>
+              <BrandGradient
+                style={[styles.progressBarFill, { width: `${currentAlbumProgress.percent}%` }]}
+              />
             </View>
             {currentAlbumProgress.currentTrackTitle ? (
-              <Text style={styles.currentTrackDownloadingText} numberOfLines={1}>
+              <Text style={[styles.currentTrackDownloadingText, { color: colors.textSecondary }]} numberOfLines={1}>
                 {currentAlbumProgress.currentTrackTitle}
               </Text>
             ) : null}
           </View>
         )}
 
-        <View style={styles.divider} />
+        <View style={[styles.divider, { backgroundColor: colors.border }]} />
       </View>
     );
   };
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
+    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
       {/* Top Navigation Bar */}
       <View style={styles.navBar}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.navBackBtn}>
-          <Ionicons name="chevron-back" size={28} color="#FFFFFF" />
+          <Ionicons name="chevron-back" size={28} color={colors.text} />
         </TouchableOpacity>
-        <Text style={styles.navTitle} numberOfLines={1}>{album?.title || 'Album'}</Text>
+        <Text style={[styles.navTitle, { color: colors.text }]} numberOfLines={1}>
+          {album?.title || 'Album'}
+        </Text>
         <TouchableOpacity onPress={() => setShowAlbumMenu(true)} style={styles.navShareBtn}>
-          <Ionicons name="ellipsis-horizontal" size={22} color="#FFFFFF" />
+          <Ionicons name="ellipsis-horizontal" size={22} color={colors.text} />
         </TouchableOpacity>
       </View>
 
       {loading ? (
         <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color="#FFFFFF" />
-          <Text style={styles.loadingText}>Loading album tracks...</Text>
+          <ActivityIndicator size="large" color={palette.brandElectricViolet} />
+          <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Loading album tracks...</Text>
         </View>
       ) : error ? (
         <View style={styles.centerContainer}>
-          <Ionicons name="alert-circle-outline" size={48} color="#EF4444" />
-          <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={fetchAlbumDetails}>
+          <Ionicons name="alert-circle-outline" size={48} color={colors.danger} />
+          <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>
+          <TouchableOpacity
+            style={[styles.retryBtn, { backgroundColor: palette.brandRoyalPurple }]}
+            onPress={fetchAlbumDetails}
+          >
             <Text style={styles.retryBtnText}>Retry</Text>
           </TouchableOpacity>
         </View>
@@ -316,31 +372,51 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
 
             return (
               <TouchableOpacity
-                style={[styles.trackRow, isPlaying && styles.trackRowPlaying]}
+                style={[
+                  styles.trackRow,
+                  { borderBottomColor: colors.border },
+                  isPlaying && { backgroundColor: colors.primarySurface },
+                ]}
                 activeOpacity={0.7}
                 onPress={() => playTrack(item, { source: 'album', id: activeAlbumId, tracks })}
               >
                 {/* Track Number */}
                 <View style={styles.trackNumberCol}>
                   {isPlaying ? (
-                    <Ionicons name="volume-high" size={16} color="#0A84FF" />
+                    <Ionicons name="volume-high" size={16} color={palette.brandElectricViolet} />
                   ) : (
-                    <Text style={styles.trackNumberText}>{item.trackNumber || index + 1}</Text>
+                    <Text style={[styles.trackNumberText, { color: colors.textMuted }]}>
+                      {item.trackNumber || index + 1}
+                    </Text>
                   )}
                 </View>
 
                 {/* Song Info */}
                 <View style={styles.trackInfoCol}>
-                  <Text style={[styles.trackTitleText, isPlaying && { color: '#0A84FF' }]} numberOfLines={1}>
+                  <Text
+                    style={[
+                      styles.trackTitleText,
+                      {
+                        color: isPlaying
+                          ? isDark
+                            ? palette.brandSoftLavender
+                            : palette.brandRoyalPurple
+                          : colors.text,
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
                     {item.title}
                   </Text>
-                  <Text style={styles.trackArtistText} numberOfLines={1}>
+                  <Text style={[styles.trackArtistText, { color: colors.textSecondary }]} numberOfLines={1}>
                     {item.artist}
                   </Text>
                 </View>
 
                 {/* Duration */}
-                <Text style={styles.trackDurationText}>{item.duration || '3:30'}</Text>
+                <Text style={[styles.trackDurationText, { color: colors.textMuted }]}>
+                  {item.duration || '3:30'}
+                </Text>
 
                 {/* Download Status Badge / Action */}
                 <TouchableOpacity
@@ -359,12 +435,12 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
                   activeOpacity={0.6}
                 >
                   {downloading ? (
-                    <ActivityIndicator size="small" color="#0A84FF" />
+                    <ActivityIndicator size="small" color={palette.brandElectricViolet} />
                   ) : (
                     <Ionicons
                       name={downloaded ? 'checkmark-circle' : 'arrow-down-circle-outline'}
                       size={20}
-                      color={downloaded ? '#34C759' : '#71717A'}
+                      color={downloaded ? palette.brandElectricViolet : colors.textMuted}
                     />
                   )}
                 </TouchableOpacity>
@@ -375,7 +451,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
                   onPress={() => setSelectedTrack(item)}
                   activeOpacity={0.6}
                 >
-                  <Ionicons name="ellipsis-horizontal" size={18} color="#71717A" />
+                  <Ionicons name="ellipsis-horizontal" size={18} color={colors.textMuted} />
                 </TouchableOpacity>
               </TouchableOpacity>
             );
@@ -499,7 +575,6 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   artistName: {
-    color: '#0A84FF',
     fontSize: 17,
     fontWeight: '600',
     textAlign: 'center',
@@ -518,18 +593,21 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 12,
   },
-  playAllButton: {
+  playAllWrap: {
     flex: 1,
+    borderRadius: 24,
+    overflow: 'hidden',
+    marginRight: 10,
+  },
+  playAllButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
     height: 48,
     borderRadius: 24,
-    marginRight: 10,
   },
   playAllText: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '700',
   },
@@ -611,7 +689,6 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   progressNumbers: {
-    color: '#0A84FF',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -624,7 +701,6 @@ const styles = StyleSheet.create({
   },
   progressBarFill: {
     height: '100%',
-    backgroundColor: '#0A84FF',
     borderRadius: 2,
   },
   currentTrackDownloadingText: {

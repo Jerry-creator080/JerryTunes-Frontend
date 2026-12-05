@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme/useTheme';
+import { BrandGradient } from './BrandGradient';
 
 interface MiniPlayerProps {
   navigationRef?: any;
@@ -31,6 +32,8 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
     isBuffering,
     hasNext,
     hasPrevious,
+    currentTimeMs,
+    durationMs,
     playbackError,
     next,
     previous,
@@ -38,7 +41,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
 
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
-  const { getGlassStyle, isDark } = useTheme();
+  const { getGlassStyle, isDark, colors, palette } = useTheme();
 
   const panX = useRef(new Animated.Value(0)).current;
   const spinAnim = useRef(new Animated.Value(0)).current;
@@ -184,8 +187,10 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
     }
   };
 
-  const bottomOffset = 52 + (insets.bottom > 0 ? insets.bottom : 6) + 8;
+  const bottomOffset = 58 + (insets.bottom > 0 ? insets.bottom : 6) + 8;
   const glass = getGlassStyle('bar');
+  const progressRatio =
+    durationMs > 0 ? Math.max(0, Math.min(1, currentTimeMs / durationMs)) : 0;
 
   const subtitleText =
     playerState === 'loading'
@@ -203,7 +208,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
         {
           bottom: bottomOffset,
           backgroundColor: glass.backgroundColor,
-          borderColor: playbackError ? 'rgba(255, 69, 58, 0.55)' : glass.borderColor,
+          borderColor: playbackError ? colors.danger : glass.borderColor,
           borderWidth: glass.borderWidth,
           shadowColor: glass.shadowColor,
           shadowOffset: glass.shadowOffset,
@@ -237,7 +242,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
 
             <View style={styles.info}>
               <Text
-                style={[styles.title, { color: isDark ? '#FFFFFF' : '#1C1C1E' }]}
+                style={[styles.title, { color: colors.text }]}
                 numberOfLines={1}
               >
                 {currentTrack.title}
@@ -246,11 +251,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
                 style={[
                   styles.artist,
                   {
-                    color: playbackError
-                      ? '#FF453A'
-                      : isDark
-                      ? '#A1A1AA'
-                      : '#636366',
+                    color: playbackError ? colors.danger : colors.textSecondary,
                   },
                 ]}
                 numberOfLines={1}
@@ -274,24 +275,39 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
           <Ionicons
             name="play-back"
             size={18}
-            color={isDark ? '#FFFFFF' : '#1C1C1E'}
+            color={colors.text}
           />
         </TouchableOpacity>
 
         <TouchableOpacity
           onPress={handlePlayPausePress}
-          style={styles.playPauseBtn}
+          style={[styles.playPauseBtn, { backgroundColor: colors.primarySurface }]}
           activeOpacity={0.7}
           hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
           accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
         >
           {isBuffering && (
-            <Animated.View style={[styles.bufferingRing, { transform: [{ rotate: spin }] }]} />
+            <Animated.View
+              style={[
+                styles.bufferingRing,
+                {
+                  borderTopColor: palette.brandElectricViolet,
+                  borderRightColor: palette.brandSoftLavender,
+                  transform: [{ rotate: spin }],
+                },
+              ]}
+            />
           )}
           <Ionicons
             name={playerState === 'error' ? 'refresh' : isPlaying ? 'pause' : 'play'}
-            size={isBuffering ? 16 : 21}
-            color={playbackError ? '#FF453A' : isDark ? '#FFFFFF' : '#1C1C1E'}
+            size={isBuffering ? 16 : 20}
+            color={
+              playbackError
+                ? colors.danger
+                : isDark
+                ? palette.brandSoftLavender
+                : palette.brandRoyalPurple
+            }
             style={{ marginLeft: isPlaying || playerState === 'error' ? 0 : 2 }}
           />
         </TouchableOpacity>
@@ -307,9 +323,14 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
           <Ionicons
             name="play-forward"
             size={18}
-            color={isDark ? '#FFFFFF' : '#1C1C1E'}
+            color={colors.text}
           />
         </TouchableOpacity>
+      </View>
+
+      {/* Live Brand Playback Progress Track */}
+      <View style={[styles.progressTrack, { backgroundColor: colors.border }]}>
+        <BrandGradient style={[styles.progressFill, { width: `${progressRatio * 100}%` }]} />
       </View>
     </View>
   );
@@ -378,13 +399,11 @@ const styles = StyleSheet.create({
   },
   bufferingRing: {
     position: 'absolute',
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     borderWidth: 2,
     borderColor: 'transparent',
-    borderTopColor: '#0A84FF',
-    borderRightColor: '#FFFFFF',
   },
   iconButton: {
     width: 32,
@@ -392,5 +411,15 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  progressTrack: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 2.5,
+  },
+  progressFill: {
+    height: '100%',
   },
 });

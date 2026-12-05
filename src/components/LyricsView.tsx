@@ -12,6 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { API_URL, fetchWithTimeout } from '../config/api';
 import { useTheme } from '../theme/useTheme';
+import { palette } from '../theme/colors';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -183,8 +184,8 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   if (loading) {
     return (
       <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color="#FFFFFF" />
-        <Text style={styles.loadingText}>Loading synced lyrics...</Text>
+        <ActivityIndicator size="large" color={palette.brandElectricViolet} />
+        <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Loading synced lyrics...</Text>
       </View>
     );
   }
@@ -192,8 +193,8 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   if (error || (lyrics.length === 0 && !plainLyrics)) {
     return (
       <View style={styles.centerContainer}>
-        <Ionicons name="chatbox-ellipses-outline" size={42} color="rgba(255,255,255,0.3)" style={{ marginBottom: 12 }} />
-        <Text style={styles.emptyText}>
+        <Ionicons name="chatbox-ellipses-outline" size={42} color={colors.textMuted} style={{ marginBottom: 12 }} />
+        <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
           {error || 'No lyrics found for this song'}
         </Text>
       </View>
@@ -204,7 +205,7 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   if (plainLyrics && lyrics.length === 0) {
     return (
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <Text style={styles.plainLyricsText}>{plainLyrics}</Text>
+        <Text style={[styles.plainLyricsText, { color: colors.text }]}>{plainLyrics}</Text>
       </ScrollView>
     );
   }
@@ -250,7 +251,9 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
               <Text
                 style={[
                   styles.lyricLine,
-                  isActive ? styles.activeLine : styles.inactiveLine,
+                  isActive
+                    ? [styles.activeLine, { color: colors.text }]
+                    : [styles.inactiveLine, { color: colors.textMuted }],
                 ]}
               >
                 {line.text}
@@ -272,13 +275,18 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
               backgroundColor: glassStyle.backgroundColor,
               borderColor: glassStyle.borderColor,
               borderWidth: glassStyle.borderWidth,
-            }
+            },
           ]}
           onPress={handleFollowPress}
           activeOpacity={0.8}
         >
-          <Ionicons name="locate" size={14} color="#0A84FF" style={{ marginRight: 6 }} />
-          <Text style={styles.followButtonText}>Follow Lyrics</Text>
+          <Ionicons
+            name="locate"
+            size={14}
+            color={palette.brandElectricViolet}
+            style={{ marginRight: 6 }}
+          />
+          <Text style={[styles.followButtonText, { color: colors.text }]}>Follow Lyrics</Text>
         </TouchableOpacity>
       )}
     </View>

@@ -1,42 +1,60 @@
 import React, { useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, Animated, Easing } from 'react-native';
+import { View, Text, StyleSheet, Animated, Easing, ActivityIndicator } from 'react-native';
 import { useThemeContext } from '../context/ThemeContext';
 import { palette } from '../theme/colors';
+import { JerryTunesLogo } from '../components/JerryTunesLogo';
+import { BrandGradient } from '../components/BrandGradient';
 
 export const SplashScreen = () => {
   const { isDark } = useThemeContext();
-  const scaleValue = useRef(new Animated.Value(0.8)).current;
+  const scaleValue = useRef(new Animated.Value(0.86)).current;
   const opacityValue = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     Animated.parallel([
       Animated.timing(opacityValue, {
         toValue: 1,
-        duration: 800,
+        duration: 700,
         useNativeDriver: true,
         easing: Easing.out(Easing.ease),
       }),
       Animated.timing(scaleValue, {
         toValue: 1,
-        duration: 800,
+        duration: 700,
         useNativeDriver: true,
-        easing: Easing.out(Easing.back(1.2)),
+        easing: Easing.out(Easing.back(1.15)),
       }),
     ]).start();
-  }, []);
+  }, [opacityValue, scaleValue]);
 
   return (
-    <View style={[styles.container, { backgroundColor: isDark ? palette.black : palette.offWhite }]}>
-      <Animated.View style={[styles.logoContainer, { opacity: opacityValue, transform: [{ scale: scaleValue }] }]}>
-        {/* Minimal Custom Logo Mark */}
-        <View style={styles.logoMark}>
-          <View style={styles.bar1} />
-          <View style={styles.bar2} />
-          <View style={styles.bar3} />
-        </View>
-        <Text style={[styles.logoText, { color: isDark ? palette.white : palette.black }]}>
-          Jerry<Text style={{ color: palette.jerryRed }}>Tunes</Text>
+    <View
+      style={[
+        styles.container,
+        { backgroundColor: isDark ? palette.nearBlack : palette.offWhite },
+      ]}
+    >
+      <BrandGradient subtle horizontal={false} style={styles.ambientGlow} />
+      <Animated.View
+        style={[
+          styles.logoContainer,
+          { opacity: opacityValue, transform: [{ scale: scaleValue }] },
+        ]}
+      >
+        <JerryTunesLogo size="lg" isDark={isDark} />
+        <Text
+          style={[
+            styles.tagline,
+            { color: isDark ? palette.gray : palette.darkGray },
+          ]}
+        >
+          Music, video & offline freedom
         </Text>
+        <ActivityIndicator
+          size="small"
+          color={palette.brandElectricViolet}
+          style={styles.spinner}
+        />
       </Animated.View>
     </View>
   );
@@ -48,39 +66,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  ambientGlow: {
+    position: 'absolute',
+    width: 320,
+    height: 320,
+    borderRadius: 160,
+    opacity: 0.45,
+  },
   logoContainer: {
     alignItems: 'center',
   },
-  logoMark: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    height: 40,
-    marginBottom: 16,
+  tagline: {
+    fontSize: 13,
+    fontWeight: '500',
+    marginTop: 8,
+    letterSpacing: 0.3,
   },
-  bar1: {
-    width: 8,
-    height: 24,
-    backgroundColor: palette.jerryRed,
-    marginHorizontal: 4,
-    borderRadius: 4,
-  },
-  bar2: {
-    width: 8,
-    height: 40,
-    backgroundColor: palette.jerryRed,
-    marginHorizontal: 4,
-    borderRadius: 4,
-  },
-  bar3: {
-    width: 8,
-    height: 16,
-    backgroundColor: palette.jerryRed,
-    marginHorizontal: 4,
-    borderRadius: 4,
-  },
-  logoText: {
-    fontSize: 28,
-    fontWeight: '800',
-    letterSpacing: -0.5,
+  spinner: {
+    marginTop: 28,
   },
 });

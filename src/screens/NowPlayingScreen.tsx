@@ -25,6 +25,9 @@ import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { LyricsView } from '../components/LyricsView';
+import { useTheme } from '../theme/useTheme';
+import { palette } from '../theme/colors';
+import { BrandGradient } from '../components/BrandGradient';
 
 const { width, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const ARTWORK_SIZE = Math.min(width - 56, 340);
@@ -100,6 +103,7 @@ export const NowPlayingScreen = () => {
   const { remainingMinutes, isEndOfTrack, timerEndMs } = useSleepTimer();
   const { isDownloaded, isDownloading, downloadTrack, deleteTrack } = useOffline();
   const { streamingQuality, equalizerPreset, getQualityLabel, getPresetLabel } = useAudioSettings();
+  const { colors, palette, isDark } = useTheme();
 
   const [showOptionsSheet, setShowOptionsSheet] = useState(false);
   const [showSleepTimerModal, setShowSleepTimerModal] = useState(false);
@@ -349,13 +353,13 @@ export const NowPlayingScreen = () => {
 
   if (!currentTrack) {
     return (
-      <View style={[styles.container, { paddingTop: insets.top, justifyContent: 'center', alignItems: 'center' }]}>
-        <Text style={{ color: '#FFFFFF', fontSize: 16, marginBottom: 16 }}>No track playing</Text>
+      <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top, justifyContent: 'center', alignItems: 'center' }]}>
+        <Text style={{ color: colors.text, fontSize: 16, marginBottom: 16 }}>No track playing</Text>
         <TouchableOpacity
-          style={styles.retryPillBtn}
+          style={[styles.retryPillBtn, { backgroundColor: palette.brandRoyalPurple }]}
           onPress={() => navigation.goBack()}
         >
-          <Text style={{ color: '#000000', fontWeight: '700' }}>Close</Text>
+          <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Close</Text>
         </TouchableOpacity>
       </View>
     );
@@ -465,6 +469,7 @@ export const NowPlayingScreen = () => {
       style={[
         styles.container,
         {
+          backgroundColor: colors.background,
           paddingTop: insets.top + 6,
           paddingBottom: insets.bottom + 8,
           transform: [{ translateY: panY }],
@@ -474,12 +479,12 @@ export const NowPlayingScreen = () => {
       {/* Top Header Bar (Swipe Down Handle) */}
       <View style={styles.topHeader} {...headerPanResponder.panHandlers}>
         <TouchableOpacity
-          style={styles.circleBtn}
+          style={[styles.circleBtn, { backgroundColor: colors.pillBackground }]}
           onPress={() => navigation.goBack()}
           activeOpacity={0.7}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
-          <Ionicons name="chevron-down" size={22} color="#FFFFFF" />
+          <Ionicons name="chevron-down" size={22} color={colors.text} />
         </TouchableOpacity>
 
         {timerEndMs || isEndOfTrack ? (
@@ -488,22 +493,22 @@ export const NowPlayingScreen = () => {
             onPress={() => setShowSleepTimerModal(true)}
             activeOpacity={0.7}
           >
-            <Ionicons name="moon" size={13} color="#FF9500" style={{ marginRight: 4 }} />
+            <Ionicons name="moon" size={13} color={palette.amber} style={{ marginRight: 4 }} />
             <Text style={styles.sleepTimerHeaderText}>
               {isEndOfTrack ? 'End of Song' : `${remainingMinutes}m left`}
             </Text>
           </TouchableOpacity>
         ) : (
-          <View style={styles.dragPill} />
+          <View style={[styles.dragPill, { backgroundColor: colors.border }]} />
         )}
 
         <TouchableOpacity
-          style={styles.circleBtn}
+          style={[styles.circleBtn, { backgroundColor: colors.pillBackground }]}
           onPress={() => setShowOptionsSheet(true)}
           activeOpacity={0.7}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
-          <Ionicons name="ellipsis-horizontal" size={20} color="#FFFFFF" />
+          <Ionicons name="ellipsis-horizontal" size={20} color={colors.text} />
         </TouchableOpacity>
       </View>
 
@@ -511,8 +516,14 @@ export const NowPlayingScreen = () => {
       <View style={styles.middleContent}>
         {viewMode === 'artwork' ? (
           <View style={styles.artworkWrapper} {...artworkPanResponder.panHandlers}>
-            {/* Ambient Mesh Glow Backdrop — pointerEvents none so it never blocks Heart button on Android */}
-            <View style={styles.ambientMeshGlow} pointerEvents="none" />
+            {/* Ambient Brand Glow Backdrop */}
+            <View
+              style={[
+                styles.ambientMeshGlow,
+                { backgroundColor: colors.ambientGlow },
+              ]}
+              pointerEvents="none"
+            />
 
             <Animated.View
               style={[
@@ -530,7 +541,7 @@ export const NowPlayingScreen = () => {
 
             <View style={styles.trackInfoRow}>
               <View style={styles.trackTitleCol}>
-                <Text style={styles.songTitle} numberOfLines={1}>
+                <Text style={[styles.songTitle, { color: colors.text }]} numberOfLines={1}>
                   {currentTrack.title}
                 </Text>
                 <TouchableOpacity
@@ -545,7 +556,10 @@ export const NowPlayingScreen = () => {
                   activeOpacity={0.7}
                 >
                   <Text
-                    style={[styles.artistName, playbackError ? { color: '#FF453A' } : null]}
+                    style={[
+                      styles.artistName,
+                      { color: playbackError ? colors.danger : colors.textSecondary },
+                    ]}
                     numberOfLines={1}
                   >
                     {playerState === 'loading'
@@ -558,14 +572,24 @@ export const NowPlayingScreen = () => {
                   </Text>
                 </TouchableOpacity>
                 <View style={styles.badgeRow}>
-                  <View style={styles.qualityPill}>
+                  <View
+                    style={[
+                      styles.qualityPill,
+                      { backgroundColor: colors.primarySurface, borderColor: colors.primaryBorder },
+                    ]}
+                  >
                     <Ionicons
                       name="musical-notes"
                       size={10}
-                      color="#A1A1AA"
+                      color={isDark ? palette.brandSoftLavender : palette.brandRoyalPurple}
                       style={{ marginRight: 4 }}
                     />
-                    <Text style={styles.qualityPillText}>
+                    <Text
+                      style={[
+                        styles.qualityPillText,
+                        { color: isDark ? palette.brandSoftLavender : palette.brandRoyalPurple },
+                      ]}
+                    >
                       {isCurrentDownloaded
                         ? 'OFFLINE • MP3'
                         : `${streamingQuality.toUpperCase()} • ${
@@ -578,8 +602,15 @@ export const NowPlayingScreen = () => {
                     </Text>
                   </View>
                   {equalizerPreset !== 'flat' && (
-                    <View style={styles.eqPill}>
-                      <Text style={styles.eqPillText}>{getPresetLabel(equalizerPreset)}</Text>
+                    <View
+                      style={[
+                        styles.eqPill,
+                        { backgroundColor: colors.pillBackground, borderColor: colors.border },
+                      ]}
+                    >
+                      <Text style={[styles.eqPillText, { color: colors.textSecondary }]}>
+                        {getPresetLabel(equalizerPreset)}
+                      </Text>
                     </View>
                   )}
                 </View>
@@ -596,20 +627,20 @@ export const NowPlayingScreen = () => {
                 <Ionicons
                   name={isFav ? 'heart' : 'heart-outline'}
                   size={28}
-                  color={isFav ? '#FF3B30' : '#FFFFFF'}
+                  color={isFav ? palette.brandElectricViolet : colors.text}
                 />
               </TouchableOpacity>
             </View>
           </View>
         ) : viewMode === 'lyrics' ? (
           <View style={styles.subViewContainer}>
-            <View style={styles.compactHeader}>
+            <View style={[styles.compactHeader, { borderBottomColor: colors.border }]}>
               <Artwork url={currentTrack.artworkUrl} size={44} style={styles.compactArt} />
               <View style={styles.compactTitleCol}>
-                <Text style={styles.compactSongTitle} numberOfLines={1}>
+                <Text style={[styles.compactSongTitle, { color: colors.text }]} numberOfLines={1}>
                   {currentTrack.title}
                 </Text>
-                <Text style={styles.compactArtistName} numberOfLines={1}>
+                <Text style={[styles.compactArtistName, { color: colors.textSecondary }]} numberOfLines={1}>
                   {currentTrack.artist}
                 </Text>
               </View>
@@ -621,7 +652,7 @@ export const NowPlayingScreen = () => {
                 <Ionicons
                   name={isFav ? 'heart' : 'heart-outline'}
                   size={22}
-                  color={isFav ? '#FF3B30' : '#FFFFFF'}
+                  color={isFav ? palette.brandElectricViolet : colors.text}
                 />
               </TouchableOpacity>
             </View>
@@ -638,13 +669,13 @@ export const NowPlayingScreen = () => {
           </View>
         ) : (
           <View style={styles.subViewContainer}>
-            <View style={styles.compactHeader}>
+            <View style={[styles.compactHeader, { borderBottomColor: colors.border }]}>
               <Artwork url={currentTrack.artworkUrl} size={44} style={styles.compactArt} />
               <View style={styles.compactTitleCol}>
-                <Text style={styles.compactSongTitle} numberOfLines={1}>
+                <Text style={[styles.compactSongTitle, { color: colors.text }]} numberOfLines={1}>
                   {currentTrack.title}
                 </Text>
-                <Text style={styles.compactArtistName} numberOfLines={1}>
+                <Text style={[styles.compactArtistName, { color: colors.textSecondary }]} numberOfLines={1}>
                   {currentTrack.artist}
                 </Text>
               </View>
@@ -656,82 +687,99 @@ export const NowPlayingScreen = () => {
                 <Ionicons
                   name={isFav ? 'heart' : 'heart-outline'}
                   size={22}
-                  color={isFav ? '#FF3B30' : '#FFFFFF'}
+                  color={isFav ? palette.brandElectricViolet : colors.text}
                 />
               </TouchableOpacity>
             </View>
 
             <View style={styles.queueActionsRow}>
               <TouchableOpacity
-                style={[styles.actionPill, shuffleMode && styles.actionPillActive]}
+                style={[
+                  styles.actionPill,
+                  { backgroundColor: colors.pillBackground },
+                  shuffleMode && { backgroundColor: palette.brandRoyalPurple },
+                ]}
                 onPress={toggleShuffle}
                 activeOpacity={0.7}
               >
                 <Ionicons
                   name="shuffle"
                   size={18}
-                  color={shuffleMode ? '#000000' : '#FFFFFF'}
+                  color={shuffleMode ? '#FFFFFF' : colors.text}
                 />
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.actionPill, repeatMode !== 'none' && styles.actionPillActive]}
+                style={[
+                  styles.actionPill,
+                  { backgroundColor: colors.pillBackground },
+                  repeatMode !== 'none' && { backgroundColor: palette.brandRoyalPurple },
+                ]}
                 onPress={toggleRepeat}
                 activeOpacity={0.7}
               >
                 <Ionicons
                   name={repeatMode === 'one' ? 'repeat-outline' : 'repeat'}
                   size={18}
-                  color={repeatMode !== 'none' ? '#000000' : '#FFFFFF'}
+                  color={repeatMode !== 'none' ? '#FFFFFF' : colors.text}
                 />
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.actionPill, autoplay && styles.actionPillActive]}
+                style={[
+                  styles.actionPill,
+                  { backgroundColor: colors.pillBackground },
+                  autoplay && { backgroundColor: palette.brandRoyalPurple },
+                ]}
                 onPress={() => setAutoplay(!autoplay)}
                 activeOpacity={0.7}
               >
                 <Ionicons
                   name="infinite"
                   size={18}
-                  color={autoplay ? '#000000' : '#FFFFFF'}
+                  color={autoplay ? '#FFFFFF' : colors.text}
                 />
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.actionPill}
+                style={[styles.actionPill, { backgroundColor: colors.pillBackground }]}
                 onPress={() => setShowOptionsSheet(true)}
                 activeOpacity={0.7}
               >
-                <Ionicons name="options-outline" size={18} color="#FFFFFF" />
+                <Ionicons name="options-outline" size={18} color={colors.text} />
               </TouchableOpacity>
 
               <View style={{ flex: 1 }} />
 
               <TouchableOpacity onPress={handleClearWithUndo} style={styles.clearBtn}>
-                <Text style={styles.clearBtnText}>Clear</Text>
+                <Text style={[styles.clearBtnText, { color: colors.textSecondary }]}>Clear</Text>
               </TouchableOpacity>
             </View>
 
             {undoAction && (
-              <View style={styles.undoToast}>
+              <View
+                style={[
+                  styles.undoToast,
+                  { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                ]}
+              >
                 <Ionicons
                   name="arrow-undo-circle"
                   size={20}
-                  color="#0A84FF"
+                  color={palette.brandElectricViolet}
                   style={{ marginRight: 8 }}
                 />
-                <Text style={styles.undoText}>
+                <Text style={[styles.undoText, { color: colors.text }]}>
                   {undoAction.type === 'clear' ? 'Queue cleared' : 'Song removed'}
                 </Text>
                 <TouchableOpacity onPress={handleUndo} style={styles.undoButton}>
-                  <Text style={styles.undoButtonText}>Undo</Text>
+                  <Text style={[styles.undoButtonText, { color: palette.brandElectricViolet }]}>Undo</Text>
                 </TouchableOpacity>
               </View>
             )}
 
             <View style={styles.queueSectionHeader}>
-              <Text style={styles.queueSectionTitle}>
+              <Text style={[styles.queueSectionTitle, { color: colors.text }]}>
                 Up Next ({upcomingTracks.length})
               </Text>
             </View>
@@ -762,7 +810,9 @@ export const NowPlayingScreen = () => {
               )}
               ListEmptyComponent={
                 <View style={styles.emptyQueueBox}>
-                  <Text style={styles.emptyQueueText}>No upcoming tracks in queue</Text>
+                  <Text style={[styles.emptyQueueText, { color: colors.textSecondary }]}>
+                    No upcoming tracks in queue
+                  </Text>
                 </View>
               }
             />
@@ -774,7 +824,7 @@ export const NowPlayingScreen = () => {
       <View style={styles.bottomControlsArea}>
         {playbackError && (
           <View style={styles.errorBanner}>
-            <Ionicons name="alert-circle" size={16} color="#FF453A" style={{ marginRight: 8 }} />
+            <Ionicons name="alert-circle" size={16} color={colors.danger} style={{ marginRight: 8 }} />
             <Text style={styles.errorBannerText} numberOfLines={2}>
               {playbackError}
             </Text>
@@ -800,13 +850,13 @@ export const NowPlayingScreen = () => {
                 setIsScrubbing(false);
               }, 500);
             }}
-            minimumTrackTintColor="#FFFFFF"
-            maximumTrackTintColor="rgba(255, 255, 255, 0.2)"
-            thumbTintColor="#FFFFFF"
+            minimumTrackTintColor={palette.brandElectricViolet}
+            maximumTrackTintColor={colors.border}
+            thumbTintColor={isDark ? palette.brandSoftLavender : palette.brandRoyalPurple}
           />
           <View style={styles.timeRow}>
-            <Text style={styles.timeLabel}>{formatTime(displayPosition)}</Text>
-            <Text style={styles.timeLabel}>
+            <Text style={[styles.timeLabel, { color: colors.textMuted }]}>{formatTime(displayPosition)}</Text>
+            <Text style={[styles.timeLabel, { color: colors.textMuted }]}>
               -{formatTime(Math.max(0, duration - displayPosition))}
             </Text>
           </View>
@@ -817,37 +867,42 @@ export const NowPlayingScreen = () => {
             onPress={handleRewind10}
             style={styles.controlSubBtn}
             activeOpacity={0.7}
+            accessibilityLabel="Rewind 10 seconds"
           >
-            <MaterialIcons name="replay-10" size={32} color="#FFFFFF" />
+            <MaterialIcons name="replay-10" size={30} color={colors.text} />
           </TouchableOpacity>
 
           <TouchableOpacity
             onPress={previous}
             style={styles.controlSubBtn}
             activeOpacity={0.7}
+            accessibilityLabel="Previous track"
           >
-            <Ionicons name="play-skip-back" size={28} color="#FFFFFF" />
+            <Ionicons name="play-skip-back" size={28} color={colors.text} />
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.largePlayBtn}
+            style={styles.largePlayBtnWrap}
             onPress={() => {
               if (playerState === 'error') retryPlayback();
               else if (isPlaying || isBuffering) pause();
               else resume();
             }}
             activeOpacity={0.85}
+            accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
           >
-            {isBuffering ? (
-              <ActivityIndicator size="small" color="#000000" />
-            ) : (
-              <Ionicons
-                name={playerState === 'error' ? 'refresh' : isPlaying ? 'pause' : 'play'}
-                size={34}
-                color="#000000"
-                style={{ marginLeft: isPlaying || playerState === 'error' ? 0 : 3 }}
-              />
-            )}
+            <BrandGradient horizontal={false} style={styles.largePlayBtn}>
+              {isBuffering ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Ionicons
+                  name={playerState === 'error' ? 'refresh' : isPlaying ? 'pause' : 'play'}
+                  size={34}
+                  color="#FFFFFF"
+                  style={{ marginLeft: isPlaying || playerState === 'error' ? 0 : 3 }}
+                />
+              )}
+            </BrandGradient>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -855,64 +910,79 @@ export const NowPlayingScreen = () => {
             disabled={!hasNext}
             style={[styles.controlSubBtn, !hasNext && { opacity: 0.4 }]}
             activeOpacity={0.7}
+            accessibilityLabel="Next track"
           >
-            <Ionicons name="play-skip-forward" size={28} color="#FFFFFF" />
+            <Ionicons name="play-skip-forward" size={28} color={colors.text} />
           </TouchableOpacity>
 
           <TouchableOpacity
             onPress={handleForward10}
             style={styles.controlSubBtn}
             activeOpacity={0.7}
+            accessibilityLabel="Skip forward 10 seconds"
           >
-            <MaterialIcons name="forward-10" size={32} color="#FFFFFF" />
+            <MaterialIcons name="forward-10" size={30} color={colors.text} />
           </TouchableOpacity>
         </View>
 
         <View style={styles.volumeRow}>
-          <Ionicons name="volume-low" size={17} color="#71717A" />
+          <Ionicons name="volume-low" size={17} color={colors.textMuted} />
           <Slider
             style={styles.volumeSlider}
             minimumValue={0}
             maximumValue={1}
             value={volume}
             onValueChange={handleVolumeChange}
-            minimumTrackTintColor="rgba(255, 255, 255, 0.7)"
-            maximumTrackTintColor="rgba(255, 255, 255, 0.15)"
-            thumbTintColor="#FFFFFF"
+            minimumTrackTintColor={palette.brandElectricViolet}
+            maximumTrackTintColor={colors.border}
+            thumbTintColor={isDark ? palette.brandSoftLavender : palette.brandRoyalPurple}
           />
-          <Ionicons name="volume-high" size={17} color="#71717A" />
+          <Ionicons name="volume-high" size={17} color={colors.textMuted} />
         </View>
 
         <View style={styles.bottomActionsRow}>
           <TouchableOpacity
-            style={[styles.actionBtn, viewMode === 'lyrics' && styles.actionBtnActive]}
+            style={[
+              styles.actionBtn,
+              viewMode === 'lyrics' && {
+                backgroundColor: palette.brandRoyalPurple,
+              },
+            ]}
             onPress={() => setViewMode(viewMode === 'lyrics' ? 'artwork' : 'lyrics')}
             activeOpacity={0.7}
+            accessibilityLabel="Toggle lyrics view"
           >
             <Ionicons
               name="chatbubble-ellipses"
-              size={21}
-              color={viewMode === 'lyrics' ? '#000000' : '#8E8E93'}
+              size={20}
+              color={viewMode === 'lyrics' ? '#FFFFFF' : colors.textSecondary}
             />
           </TouchableOpacity>
 
           <TouchableOpacity
             style={styles.actionBtn}
-            onPress={() => navigateFromModal('Settings')}
+            onPress={() => navigation.navigate('Video', { track: currentTrack })}
             activeOpacity={0.7}
+            accessibilityLabel="Watch music video"
           >
-            <Ionicons name="radio-outline" size={21} color="#8E8E93" />
+            <Ionicons name="videocam-outline" size={22} color={colors.textSecondary} />
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.actionBtn, viewMode === 'queue' && styles.actionBtnActive]}
+            style={[
+              styles.actionBtn,
+              viewMode === 'queue' && {
+                backgroundColor: palette.brandRoyalPurple,
+              },
+            ]}
             onPress={() => setViewMode(viewMode === 'queue' ? 'artwork' : 'queue')}
             activeOpacity={0.7}
+            accessibilityLabel="Toggle queue view"
           >
             <Ionicons
               name="list"
-              size={23}
-              color={viewMode === 'queue' ? '#000000' : '#8E8E93'}
+              size={22}
+              color={viewMode === 'queue' ? '#FFFFFF' : colors.textSecondary}
             />
           </TouchableOpacity>
         </View>
@@ -1030,11 +1100,10 @@ const styles = StyleSheet.create({
   },
   ambientMeshGlow: {
     position: 'absolute',
-    top: -20,
-    width: ARTWORK_SIZE + 40,
-    height: ARTWORK_SIZE + 40,
-    borderRadius: (ARTWORK_SIZE + 40) / 2,
-    backgroundColor: 'rgba(124, 92, 252, 0.18)',
+    top: 10,
+    width: ARTWORK_SIZE - 8,
+    height: ARTWORK_SIZE - 8,
+    borderRadius: (ARTWORK_SIZE - 8) / 2,
   },
   artworkContainer: {
     shadowColor: '#000000',
@@ -1158,7 +1227,6 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   undoButtonText: {
-    color: '#0A84FF',
     fontSize: 13,
     fontWeight: '700',
   },
@@ -1287,18 +1355,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  largePlayBtnWrap: {
+    shadowColor: palette.brandRoyalPurple,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    elevation: 10,
+  },
   largePlayBtn: {
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 8,
   },
   volumeRow: {
     flexDirection: 'row',

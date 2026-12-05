@@ -1,134 +1,125 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BrandGradient } from '../components/BrandGradient';
+import { JerryTunesLogo } from '../components/JerryTunesLogo';
 
 export const SubscriptionScreen = ({ navigation }: any) => {
-  const { colors, spacing, typography } = useTheme();
+  const { colors, palette, typography, isDark } = useTheme();
   const insets = useSafeAreaInsets();
 
   const features = [
-    "Ad-free listening",
-    "High quality audio (320kbps)",
-    "HD Video Downloads",
-    "Offline playback",
-    "Background play",
+    'Ad-free listening across all tracks',
+    'High quality streaming (up to 320 kbps)',
+    'Offline MP3 & MP4 downloads',
+    'Background playback & lock-screen controls',
+    'Synced lyrics & listening insights',
   ];
 
   return (
-    <ScrollView style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
-      <TouchableOpacity onPress={() => navigation.goBack()} style={{ padding: 16 }}>
-        <Ionicons name="close" size={28} color={colors.text} />
-      </TouchableOpacity>
-      
-      <View style={{ padding: 24, alignItems: 'center' }}>
-        <Text style={[styles.title, { color: colors.text, fontSize: typography.sizes.xxl }]}>
-          JerryTunes <Text style={{ color: colors.primary }}>Premium</Text>
+    <ScrollView
+      style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}
+      contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
+    >
+      <View style={styles.headerRow}>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.closeBtn}>
+          <Ionicons name="close" size={26} color={colors.text} />
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.hero}>
+        <JerryTunesLogo size="lg" isDark={isDark} />
+        <Text style={[styles.title, { color: colors.text, fontSize: typography.sizes.xl }]}>
+          All-Access Preview
         </Text>
         <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-          Unlock the ultimate music experience.
+          Every core JerryTunes feature is currently unlocked in this release.
         </Text>
       </View>
 
-      <View style={{ paddingHorizontal: 32, marginBottom: 40 }}>
+      <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.primaryBorder }]}>
         {features.map((feature, idx) => (
           <View key={idx} style={styles.featureRow}>
-            <Ionicons name="checkmark-circle" size={24} color={colors.primary} />
+            <Ionicons name="checkmark-circle" size={22} color={palette.brandElectricViolet} />
             <Text style={[styles.featureText, { color: colors.text }]}>{feature}</Text>
           </View>
         ))}
       </View>
 
-      <View style={{ paddingHorizontal: 24 }}>
-        <TouchableOpacity
-          style={[styles.planCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
-          onPress={() => Alert.alert('JerryTunes Premium', 'Monthly plan selected ($3.00/mo). All features are currently unlocked in preview mode.')}
-          activeOpacity={0.8}
-        >
-          <View>
-            <Text style={[styles.planTitle, { color: colors.text }]}>Monthly</Text>
-            <Text style={[styles.planPrice, { color: colors.textSecondary }]}>$3.00 / month</Text>
-          </View>
-          <View style={[styles.selectBtn, { backgroundColor: colors.primary }]}>
-            <Text style={{ color: '#fff', fontWeight: '600' }}>Select</Text>
-          </View>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.planCard, { backgroundColor: colors.surface, borderColor: colors.primary, borderWidth: 2 }]}
-          onPress={() => Alert.alert('JerryTunes Premium', 'Lifetime plan selected ($60.00 once). All features are currently unlocked in preview mode.')}
-          activeOpacity={0.8}
-        >
-          <View style={[styles.badge, { backgroundColor: colors.primary }]}>
-            <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }}>BEST VALUE</Text>
-          </View>
-          <View>
-            <Text style={[styles.planTitle, { color: colors.text }]}>Lifetime</Text>
-            <Text style={[styles.planPrice, { color: colors.textSecondary }]}>$60.00 once</Text>
-          </View>
-          <View style={[styles.selectBtn, { backgroundColor: colors.primary }]}>
-            <Text style={{ color: '#fff', fontWeight: '600' }}>Select</Text>
-          </View>
+      <View style={styles.ctaContainer}>
+        <TouchableOpacity onPress={() => navigation.goBack()} activeOpacity={0.85} style={styles.ctaWrap}>
+          <BrandGradient style={styles.ctaBtn}>
+            <Text style={styles.ctaText}>Continue Listening</Text>
+          </BrandGradient>
         </TouchableOpacity>
       </View>
-      
-      <Text style={{ textAlign: 'center', marginTop: 40, color: colors.textSecondary, fontSize: 12 }}>
-        This is a UI mockup. Payments are not processed.
-      </Text>
     </ScrollView>
   );
 };
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    paddingHorizontal: 16,
+    paddingTop: 8,
+  },
+  closeBtn: {
+    padding: 8,
+  },
+  hero: {
+    paddingHorizontal: 24,
+    paddingVertical: 20,
+    alignItems: 'center',
+  },
   title: {
     fontWeight: '800',
+    marginTop: 14,
     marginBottom: 8,
+    textAlign: 'center',
   },
   subtitle: {
-    fontSize: 16,
+    fontSize: 14,
+    lineHeight: 20,
     textAlign: 'center',
+  },
+  card: {
+    marginHorizontal: 20,
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 20,
   },
   featureRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   featureText: {
-    fontSize: 16,
-    marginLeft: 16,
+    fontSize: 15,
+    marginLeft: 14,
     fontWeight: '500',
+    flex: 1,
   },
-  planCard: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  ctaContainer: {
+    paddingHorizontal: 20,
+    marginTop: 28,
+  },
+  ctaWrap: {
+    borderRadius: 24,
+    overflow: 'hidden',
+  },
+  ctaBtn: {
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
-    padding: 20,
-    borderRadius: 16,
-    borderWidth: 1,
-    marginBottom: 16,
-    position: 'relative',
+    justifyContent: 'center',
   },
-  planTitle: {
-    fontSize: 18,
+  ctaText: {
+    color: '#FFFFFF',
+    fontSize: 15,
     fontWeight: '700',
-    marginBottom: 4,
   },
-  planPrice: {
-    fontSize: 14,
-  },
-  selectBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-  },
-  badge: {
-    position: 'absolute',
-    top: -10,
-    right: 20,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-  }
 });

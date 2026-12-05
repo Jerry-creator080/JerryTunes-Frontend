@@ -65,6 +65,19 @@ const VISIONOS_CLIENT: InnerTubeClientConfig = {
   sourceKey: 'innertube_visionos',
 };
 
+const ANDROID_CLIENT: InnerTubeClientConfig = {
+  id: '3',
+  name: 'ANDROID',
+  version: '20.10.38',
+  userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 14)',
+  fields: {
+    androidSdkVersion: 34,
+    osName: 'Android',
+    osVersion: '14',
+  },
+  sourceKey: 'innertube_android_vr',
+};
+
 const ANDROID_VR_CLIENT: InnerTubeClientConfig = {
   id: '28',
   name: 'ANDROID_VR',
@@ -279,12 +292,18 @@ async function markTokenVetted(token: string) {
   await AsyncStorage.setItem(VISITOR_VETTED_KEY, token).catch(() => {});
 }
 
-async function probeLastByte(url: string, userAgent: string, signal?: AbortSignal): Promise<boolean | null> {
+async function probeLastByte(
+  url: string,
+  userAgent: string,
+  signal?: AbortSignal,
+  requireCompleteForDownload: boolean = false
+): Promise<boolean | null> {
   const clenStr = getQueryParam(url, 'clen');
   const durStr = getQueryParam(url, 'dur');
   const clen = clenStr ? Number(clenStr) : 0;
   const dur = durStr ? Number(durStr) : 0;
-  if (!clen || clen <= 1 || !dur || dur < MIN_PROBED_DURATION_SEC) {
+  const minDur = requireCompleteForDownload ? 1 : MIN_PROBED_DURATION_SEC;
+  if (!clen || clen <= 1 || (!requireCompleteForDownload && (!dur || dur < minDur))) {
     return null;
   }
 
@@ -502,9 +521,12 @@ async function resolveViaInnerTube(
   videoId: string,
   quality: AudioQuality,
   requireM4a: boolean,
+  forceRefresh: boolean = false,
   signal?: AbortSignal
 ): Promise<ResolvedAudioStream | null> {
-  let token = await getVisitorData(signal);
+  let token = forceRefresh
+    ? await replaceVisitorData(cachedVisitorData, signal)
+    : await getVisitorData(signal);
 
   // 1. Primary path: VISIONOS with StreamProbe vetting
   for (let round = 0; round < 2; round++) {
@@ -521,9 +543,9 @@ async function resolveViaInnerTube(
 
       const pick = selectAudioFormat(root?.streamingData, quality, requireM4a);
       if (pick) {
-        if (token && vettedVisitorData !== token) {
-          const ok = await probeLastByte(pick.url, VISIONOS_CLIENT.userAgent, signal);
-          if (ok === true) {
+        if ((requireM4a || (token && vettedVisitorData !== token))) {
+          const ok = await probeLastByte(pick.url, VISIONOS_CLIENT.userAgent, signal, requireM4a);
+          if (ok === true && token) {
             await markTokenVetted(token);
           } else if (ok === false && round === 0) {
             token = await replaceVisitorData(token, signal);
@@ -559,6 +581,10 @@ async function resolveViaInnerTube(
 
       const pick = selectAudioFormat(root.streamingData, quality, requireM4a);
       if (pick) {
+        if (requireM4a) {
+          const ok = await probeLastByte(pick.url, client.userAgent, signal, true);
+          if (ok === false) continue;
+        }
         return {
           videoId,
           audioUrl: pick.url,
@@ -664,7 +690,13 @@ export async function resolveAudioStream(
   const task = (async (): Promise<ResolvedAudioStream> => {
     // Native platforms: resolve directly on device so googlevideo IP matches device IP
     if (Platform.OS !== 'web' && videoId && !videoId.startsWith('itunes_')) {
-      const direct = await resolveViaInnerTube(videoId, quality, forDownload, signal);
+      const direct = await resolveViaInnerTube(
+        videoId,
+        quality,
+        forDownload,
+        Boolean(options.forceRefresh),
+        signal
+      );
       if (direct) {
         if (streamCache.size >= MAX_STREAM_CACHE) {
           const oldestKey = streamCache.keys().next().value;
@@ -708,6 +740,107 @@ export function prefetchAudioStream(
   });
 }
 
+function pickProgressiveMp4(streamingData: any, maxHeight: number): any | null {
+  const formats: any[] = Array.isArray(streamingData?.formats) ? streamingData.formats : [];
+  const candidates = formats.filter(f => {
+    const mime = String(f?.mimeType || '');
+    return (
+      mime.includes('video/mp4') &&
+      typeof f?.url === 'string' &&
+      f.url.length > 0 &&
+      f?.vcodec !== 'none' &&
+      f?.acodec !== 'none'
+    );
+  });
+  if (candidates.length === 0) return null;
+
+  const withinCap = candidates
+    .filter(f => (f.height || 360) <= maxHeight)
+    .sort((a, b) => (b.height || 0) - (a.height || 0));
+  if (withinCap.length > 0) return withinCap[0];
+
+  return [...candidates].sort((a, b) => (a.height || 0) - (b.height || 0))[0];
+}
+
+export async function resolveDownloadableVideoStream(
+  track: { id: string; title: string; artist?: string },
+  format: 'mp4_720' | 'mp4_1080' = 'mp4_720',
+  options: { forceRefresh?: boolean; signal?: AbortSignal } = {}
+): Promise<ResolvedVideoStream> {
+  const { forceRefresh = false, signal } = options;
+  const maxHeight = format === 'mp4_1080' ? 1080 : 720;
+
+  let videoId = track.id;
+  if (!videoId || videoId.startsWith('itunes_')) {
+    const query = `${track.title} ${track.artist || ''}`.trim();
+    if (Platform.OS !== 'web' && query) {
+      const foundId = await searchVideoIdByQuery(query, signal);
+      if (foundId) videoId = foundId;
+    }
+  }
+
+  if (Platform.OS !== 'web' && videoId && !videoId.startsWith('itunes_')) {
+    let token = forceRefresh
+      ? await replaceVisitorData(cachedVisitorData, signal)
+      : await getVisitorData(signal);
+
+    for (const client of [ANDROID_CLIENT, VISIONOS_CLIENT, ANDROID_VR_CLIENT, IOS_CLIENT]) {
+      try {
+        const root = await callInnerTubePlayer(videoId, client, token, signal);
+        const status = root?.playabilityStatus?.status || '';
+        if (status === 'LOGIN_REQUIRED' || (status === 'OK' && !root?.streamingData)) {
+          token = await replaceVisitorData(token, signal);
+          continue;
+        }
+        const bestMuxed = pickProgressiveMp4(root?.streamingData, maxHeight);
+        if (bestMuxed?.url) {
+          const ok = await probeLastByte(bestMuxed.url, client.userAgent, signal, true);
+          if (ok === false) {
+            token = await replaceVisitorData(token, signal);
+            continue;
+          }
+          return {
+            videoId,
+            videoUrl: bestMuxed.url,
+            headers: { 'User-Agent': client.userAgent },
+            expiresAtMs: parseUrlExpiryMs(bestMuxed.url),
+            source: client.sourceKey,
+          };
+        }
+      } catch (e: any) {
+        if (e?.name === 'AbortError' || signal?.aborted) throw e;
+      }
+    }
+  }
+
+  // Fallback to backend only if native InnerTube paths do not yield a downloadable MP4
+  const queryParam = track.id?.startsWith('itunes_')
+    ? `query=${encodeURIComponent(`${track.title} ${track.artist || ''}`.trim())}`
+    : `id=${encodeURIComponent(track.id)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist || '')}`;
+  const res = await fetchWithTimeout(`${API_URL}/api/resolve-download?${queryParam}`, {
+    timeout: 22000,
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, 'Failed to resolve downloadable video stream'));
+  }
+  const data = await res.json();
+  const chosenUrl =
+    format === 'mp4_1080'
+      ? data.video1080Url || data.video720Url || data.fallbackVideoUrl
+      : data.video720Url || data.fallbackVideoUrl;
+  if (!chosenUrl || typeof chosenUrl !== 'string') {
+    throw new Error('No downloadable MP4 video stream available for this item.');
+  }
+  return {
+    videoId: data.id || videoId,
+    videoUrl: chosenUrl,
+    headers: data.headers && typeof data.headers === 'object' ? data.headers : undefined,
+    expiresAtMs: data.expiresAtMs || parseUrlExpiryMs(chosenUrl),
+    source: 'backend',
+  };
+}
+
 export async function resolveVideoStream(
   track: { id: string; title: string; artist?: string },
   signal?: AbortSignal
@@ -732,10 +865,7 @@ export async function resolveVideoStream(
           continue;
         }
         const hlsUrl = root?.streamingData?.hlsManifestUrl;
-        const muxed = (root?.streamingData?.formats || []).filter(
-          (f: any) => f?.vcodec !== 'none' && f?.acodec !== 'none' && f?.url
-        );
-        const bestMuxed = muxed.sort((a: any, b: any) => (b.height || 0) - (a.height || 0))[0];
+        const bestMuxed = pickProgressiveMp4(root?.streamingData, 1080);
         const chosenUrl = hlsUrl || bestMuxed?.url;
         if (chosenUrl) {
           return {
@@ -749,6 +879,28 @@ export async function resolveVideoStream(
       } catch (e: any) {
         if (e?.name === 'AbortError' || signal?.aborted) throw e;
         break;
+      }
+    }
+
+    for (const client of [ANDROID_VR_CLIENT, IOS_CLIENT]) {
+      try {
+        const root = await callInnerTubePlayer(videoId, client, token, signal);
+        const status = root?.playabilityStatus?.status || '';
+        if (status !== 'OK' || !root?.streamingData) continue;
+        const hlsUrl = root?.streamingData?.hlsManifestUrl;
+        const bestMuxed = pickProgressiveMp4(root?.streamingData, 1080);
+        const chosenUrl = hlsUrl || bestMuxed?.url;
+        if (chosenUrl) {
+          return {
+            videoId,
+            videoUrl: chosenUrl,
+            headers: hlsUrl ? undefined : { 'User-Agent': client.userAgent },
+            expiresAtMs: parseUrlExpiryMs(chosenUrl),
+            source: client.sourceKey,
+          };
+        }
+      } catch (e: any) {
+        if (e?.name === 'AbortError' || signal?.aborted) throw e;
       }
     }
   }

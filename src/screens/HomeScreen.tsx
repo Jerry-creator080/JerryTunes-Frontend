@@ -6,12 +6,11 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  Image,
   Modal,
   TouchableWithoutFeedback,
   Dimensions,
   ActivityIndicator,
-  RefreshControl
+  RefreshControl,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAudio } from '../context/AudioContext';
@@ -20,9 +19,14 @@ import { useOffline } from '../context/OfflineContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TrackOptionsSheet } from '../components/TrackOptionsSheet';
 import { Artwork } from '../components/Artwork';
+import { JerryTunesLogo } from '../components/JerryTunesLogo';
+import { BrandGradient } from '../components/BrandGradient';
+import { useTheme } from '../theme/useTheme';
 import { API_URL, fetchWithTimeout } from '../config/api';
 
 const { width } = Dimensions.get('window');
+const VIDEO_CARD_WIDTH = width - 32;
+const VIDEO_CARD_HEIGHT = Math.round((VIDEO_CARD_WIDTH * 9) / 16);
 
 export const HomeScreen = ({ navigation }: any) => {
   const [selectedTrack, setSelectedTrack] = useState<any>(null);
@@ -40,6 +44,7 @@ export const HomeScreen = ({ navigation }: any) => {
   const { playTrack } = useAudio();
   const { history } = useHistory();
   const { isOfflineOnly, setOfflineOnly, offlineTracks, downloadedAlbums, offlineMetadata } = useOffline();
+  const { colors, palette, isDark } = useTheme();
   const insets = useSafeAreaInsets();
 
   const resolvedOfflineTracks = offlineTracks.map(ot => {
@@ -87,37 +92,51 @@ export const HomeScreen = ({ navigation }: any) => {
   }, [isOfflineOnly, topAlbums.length, fetchHomeFeed]);
 
   return (
-    <View style={[styles.screenWrapper, { paddingTop: insets.top }]}>
+    <View style={[styles.screenWrapper, { backgroundColor: colors.background, paddingTop: insets.top }]}>
       {/* Top Header Bar */}
       <View style={styles.topHeader}>
-        {/* Pill Dropdown Button */}
-        <TouchableOpacity
-          style={styles.pillDropdown}
-          onPress={() => setShowModeDropdown(true)}
-          activeOpacity={0.7}
-        >
-          <Ionicons
-            name={feedMode === 'music' ? 'musical-notes' : 'play'}
-            size={16}
-            color="#FFFFFF"
-            style={{ marginRight: 6 }}
-          />
-          <Text style={styles.pillText}>
-            {feedMode === 'music' ? 'Music' : 'Video'}
-          </Text>
-          <Ionicons name="chevron-down" size={14} color="#A1A1AA" style={{ marginLeft: 6 }} />
-        </TouchableOpacity>
+        <JerryTunesLogo size="sm" isDark={isDark} />
 
-        {/* Profile / Avatar Button */}
-        <TouchableOpacity
-          style={styles.avatarBtn}
-          onPress={() => navigation.navigate('Settings')}
-          activeOpacity={0.8}
-        >
-          <View style={styles.avatarInner}>
-            <Ionicons name="person" size={18} color="#FFFFFF" />
-          </View>
-        </TouchableOpacity>
+        <View style={styles.headerRight}>
+          {/* Pill Dropdown Button */}
+          <TouchableOpacity
+            style={[
+              styles.pillDropdown,
+              { backgroundColor: colors.primarySurface, borderColor: colors.primaryBorder },
+            ]}
+            onPress={() => setShowModeDropdown(true)}
+            activeOpacity={0.7}
+            accessibilityLabel="Switch Music or Video feed"
+          >
+            <Ionicons
+              name={feedMode === 'music' ? 'musical-notes' : 'videocam'}
+              size={14}
+              color={isDark ? palette.brandSoftLavender : palette.brandRoyalPurple}
+              style={{ marginRight: 5 }}
+            />
+            <Text style={[styles.pillText, { color: colors.text }]}>
+              {feedMode === 'music' ? 'Music' : 'Video'}
+            </Text>
+            <Ionicons name="chevron-down" size={13} color={colors.textSecondary} style={{ marginLeft: 4 }} />
+          </TouchableOpacity>
+
+          {/* Settings Button */}
+          <TouchableOpacity
+            style={styles.avatarBtn}
+            onPress={() => navigation.navigate('Settings')}
+            activeOpacity={0.8}
+            accessibilityLabel="Open Settings"
+          >
+            <View
+              style={[
+                styles.avatarInner,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <Ionicons name="settings-outline" size={18} color={colors.text} />
+            </View>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Mode Switcher Modal */}
@@ -129,7 +148,16 @@ export const HomeScreen = ({ navigation }: any) => {
       >
         <TouchableWithoutFeedback onPress={() => setShowModeDropdown(false)}>
           <View style={styles.modalOverlay}>
-            <View style={[styles.dropdownMenu, { top: insets.top + 50 }]}>
+            <View
+              style={[
+                styles.dropdownMenu,
+                {
+                  top: insets.top + 52,
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
               <TouchableOpacity
                 style={styles.dropdownItem}
                 onPress={() => {
@@ -137,12 +165,24 @@ export const HomeScreen = ({ navigation }: any) => {
                   setShowModeDropdown(false);
                 }}
               >
-                <Ionicons name="musical-notes" size={18} color="#FFFFFF" style={{ marginRight: 10 }} />
-                <Text style={styles.dropdownItemText}>Music</Text>
-                {feedMode === 'music' && <Ionicons name="checkmark" size={18} color="#FFFFFF" style={{ marginLeft: 'auto' }} />}
+                <Ionicons
+                  name="musical-notes"
+                  size={18}
+                  color={feedMode === 'music' ? palette.brandElectricViolet : colors.textSecondary}
+                  style={{ marginRight: 10 }}
+                />
+                <Text style={[styles.dropdownItemText, { color: colors.text }]}>Music</Text>
+                {feedMode === 'music' && (
+                  <Ionicons
+                    name="checkmark"
+                    size={18}
+                    color={palette.brandElectricViolet}
+                    style={{ marginLeft: 'auto' }}
+                  />
+                )}
               </TouchableOpacity>
 
-              <View style={styles.dropdownDivider} />
+              <View style={[styles.dropdownDivider, { backgroundColor: colors.border }]} />
 
               <TouchableOpacity
                 style={styles.dropdownItem}
@@ -151,9 +191,21 @@ export const HomeScreen = ({ navigation }: any) => {
                   setShowModeDropdown(false);
                 }}
               >
-                <Ionicons name="play" size={18} color="#FFFFFF" style={{ marginRight: 10 }} />
-                <Text style={styles.dropdownItemText}>Video</Text>
-                {feedMode === 'video' && <Ionicons name="checkmark" size={18} color="#FFFFFF" style={{ marginLeft: 'auto' }} />}
+                <Ionicons
+                  name="videocam"
+                  size={18}
+                  color={feedMode === 'video' ? palette.brandElectricViolet : colors.textSecondary}
+                  style={{ marginRight: 10 }}
+                />
+                <Text style={[styles.dropdownItemText, { color: colors.text }]}>Video</Text>
+                {feedMode === 'video' && (
+                  <Ionicons
+                    name="checkmark"
+                    size={18}
+                    color={palette.brandElectricViolet}
+                    style={{ marginLeft: 'auto' }}
+                  />
+                )}
               </TouchableOpacity>
             </View>
           </View>
@@ -164,27 +216,34 @@ export const HomeScreen = ({ navigation }: any) => {
       {feedMode === 'music' ? (
         <ScrollView
           style={styles.container}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 110 }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 120 }}
           showsVerticalScrollIndicator={false}
           refreshControl={
             !isOfflineOnly ? (
-              <RefreshControl refreshing={refreshing} onRefresh={() => fetchHomeFeed(true)} tintColor="#FFFFFF" />
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => fetchHomeFeed(true)}
+                tintColor={palette.brandElectricViolet}
+                colors={[palette.brandElectricViolet]}
+              />
             ) : undefined
           }
         >
           {/* Greeting */}
           <View style={styles.greetingContainer}>
-            <Text style={styles.greetingText}>{getGreeting()}</Text>
+            <Text style={[styles.greetingText, { color: colors.text }]}>{getGreeting()}</Text>
           </View>
 
           {/* Offline Mode Indicator Banner */}
           {isOfflineOnly && (
             <View style={styles.offlineBanner}>
               <View style={styles.offlineBannerLeft}>
-                <Ionicons name="cloud-offline" size={22} color="#FF9500" style={{ marginRight: 10 }} />
+                <Ionicons name="cloud-offline" size={22} color={palette.amber} style={{ marginRight: 10 }} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.offlineBannerTitle}>Offline Mode Active</Text>
-                  <Text style={styles.offlineBannerSubtitle}>Playing on-device downloaded tracks & albums</Text>
+                  <Text style={[styles.offlineBannerSubtitle, { color: colors.textSecondary }]}>
+                    Playing on-device downloaded tracks & albums
+                  </Text>
                 </View>
               </View>
               <TouchableOpacity onPress={() => setOfflineOnly(false)} style={styles.offlineBannerBtn}>
@@ -204,8 +263,10 @@ export const HomeScreen = ({ navigation }: any) => {
                     onPress={() => navigation.navigate('LibraryTab', { screen: 'LibraryMain' })}
                     activeOpacity={0.7}
                   >
-                    <Text style={styles.sectionTitle}>Downloaded Songs</Text>
-                    <Ionicons name="chevron-forward" size={18} color="#A1A1AA" style={{ marginLeft: 4 }} />
+                    <Text style={[styles.sectionTitle, { color: colors.text, paddingHorizontal: 0, marginBottom: 0 }]}>
+                      Downloaded Songs
+                    </Text>
+                    <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} style={{ marginLeft: 4 }} />
                   </TouchableOpacity>
 
                   <FlatList
@@ -217,12 +278,16 @@ export const HomeScreen = ({ navigation }: any) => {
                     renderItem={({ item }) => (
                       <TouchableOpacity
                         style={styles.albumCard}
-                        activeOpacity={0.7}
+                        activeOpacity={0.75}
                         onPress={() => playTrack(item, { source: 'downloads', tracks: resolvedOfflineTracks })}
                       >
                         <Artwork url={item.artworkUrl} size={135} style={styles.albumArt} />
-                        <Text style={styles.albumTitle} numberOfLines={1}>{item.title}</Text>
-                        <Text style={styles.albumArtist} numberOfLines={1}>{item.artist}</Text>
+                        <Text style={[styles.albumTitle, { color: colors.text }]} numberOfLines={1}>
+                          {item.title}
+                        </Text>
+                        <Text style={[styles.albumArtist, { color: colors.textSecondary }]} numberOfLines={1}>
+                          {item.artist}
+                        </Text>
                       </TouchableOpacity>
                     )}
                   />
@@ -233,8 +298,12 @@ export const HomeScreen = ({ navigation }: any) => {
               {downloadedAlbums.length > 0 && (
                 <View style={styles.sectionContainer}>
                   <View style={styles.sectionHeaderCol}>
-                    <Text style={styles.sectionSubTag}>SAVED LOCALLY</Text>
-                    <Text style={styles.sectionTitle}>Downloaded Albums</Text>
+                    <Text style={[styles.sectionSubTag, { color: palette.brandElectricViolet }]}>
+                      SAVED LOCALLY
+                    </Text>
+                    <Text style={[styles.sectionTitle, { color: colors.text, paddingHorizontal: 0, marginBottom: 0 }]}>
+                      Downloaded Albums
+                    </Text>
                   </View>
 
                   <FlatList
@@ -246,12 +315,14 @@ export const HomeScreen = ({ navigation }: any) => {
                     renderItem={({ item }) => (
                       <TouchableOpacity
                         style={styles.albumCard}
-                        activeOpacity={0.7}
+                        activeOpacity={0.75}
                         onPress={() => navigation.navigate('AlbumDetail', { albumId: item.id, albumData: item })}
                       >
                         <Artwork url={item.artworkUrl} size={135} style={styles.albumArt} />
-                        <Text style={styles.albumTitle} numberOfLines={1}>{item.title}</Text>
-                        <Text style={styles.albumArtist} numberOfLines={1}>
+                        <Text style={[styles.albumTitle, { color: colors.text }]} numberOfLines={1}>
+                          {item.title}
+                        </Text>
+                        <Text style={[styles.albumArtist, { color: colors.textSecondary }]} numberOfLines={1}>
                           {item.artist} • {item.downloadedTrackIds?.length || item.totalTracks} tracks
                         </Text>
                       </TouchableOpacity>
@@ -263,17 +334,19 @@ export const HomeScreen = ({ navigation }: any) => {
               {/* Empty Offline State */}
               {resolvedOfflineTracks.length === 0 && downloadedAlbums.length === 0 && (
                 <View style={styles.emptyOfflineBox}>
-                  <Ionicons name="cloud-offline-outline" size={48} color="#71717A" style={{ marginBottom: 12 }} />
-                  <Text style={styles.emptyOfflineTitle}>No Downloads Available</Text>
-                  <Text style={styles.emptyOfflineDesc}>
+                  <Ionicons name="cloud-offline-outline" size={48} color={colors.textMuted} style={{ marginBottom: 12 }} />
+                  <Text style={[styles.emptyOfflineTitle, { color: colors.text }]}>No Downloads Available</Text>
+                  <Text style={[styles.emptyOfflineDesc, { color: colors.textSecondary }]}>
                     You haven't downloaded any tracks or albums yet. Turn off Offline Mode to browse and stream online music.
                   </Text>
                   <TouchableOpacity
-                    style={styles.emptyTurnOffBtn}
+                    style={styles.emptyTurnOffWrap}
                     onPress={() => setOfflineOnly(false)}
-                    activeOpacity={0.8}
+                    activeOpacity={0.85}
                   >
-                    <Text style={styles.emptyTurnOffBtnText}>Disable Offline Mode</Text>
+                    <BrandGradient style={styles.emptyTurnOffBtn}>
+                      <Text style={styles.emptyTurnOffBtnText}>Disable Offline Mode</Text>
+                    </BrandGradient>
                   </TouchableOpacity>
                 </View>
               )}
@@ -284,21 +357,65 @@ export const HomeScreen = ({ navigation }: any) => {
               {/* Online Feed Loading / Error Fallback */}
               {feedLoading && topAlbums.length === 0 && (
                 <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-                  <ActivityIndicator size="large" color="#FFFFFF" />
+                  <ActivityIndicator size="large" color={palette.brandElectricViolet} />
                 </View>
               )}
               {feedError && topAlbums.length === 0 && !feedLoading && (
                 <View style={styles.emptyOfflineBox}>
-                  <Ionicons name="cloud-offline-outline" size={44} color="#71717A" style={{ marginBottom: 12 }} />
-                  <Text style={styles.emptyOfflineTitle}>Couldn't Load Home Feed</Text>
-                  <Text style={styles.emptyOfflineDesc}>{feedError}</Text>
+                  <Ionicons name="cloud-offline-outline" size={44} color={colors.textMuted} style={{ marginBottom: 12 }} />
+                  <Text style={[styles.emptyOfflineTitle, { color: colors.text }]}>Couldn't Load Home Feed</Text>
+                  <Text style={[styles.emptyOfflineDesc, { color: colors.textSecondary }]}>{feedError}</Text>
                   <TouchableOpacity
-                    style={styles.emptyTurnOffBtn}
+                    style={styles.emptyTurnOffWrap}
                     onPress={() => fetchHomeFeed()}
-                    activeOpacity={0.8}
+                    activeOpacity={0.85}
                   >
-                    <Text style={styles.emptyTurnOffBtnText}>Retry</Text>
+                    <BrandGradient style={styles.emptyTurnOffBtn}>
+                      <Text style={styles.emptyTurnOffBtnText}>Retry</Text>
+                    </BrandGradient>
                   </TouchableOpacity>
+                </View>
+              )}
+
+              {/* Quick Picks / Trending Tracks */}
+              {trending.length > 0 && (
+                <View style={styles.sectionContainer}>
+                  <View style={styles.sectionHeaderCol}>
+                    <Text style={[styles.sectionSubTag, { color: palette.brandElectricViolet }]}>
+                      START LISTENING
+                    </Text>
+                    <Text style={[styles.sectionTitle, { color: colors.text, paddingHorizontal: 0, marginBottom: 0 }]}>
+                      Quick Picks
+                    </Text>
+                  </View>
+
+                  <View style={styles.quickPicksList}>
+                    {trending.slice(0, 5).map((item, idx) => (
+                      <TouchableOpacity
+                        key={`qp-${item.id}-${idx}`}
+                        style={styles.quickPickRow}
+                        activeOpacity={0.75}
+                        onPress={() => playTrack(item, { source: 'quick_picks', tracks: trending })}
+                      >
+                        <Artwork url={item.artworkUrl} size={48} style={styles.quickPickArt} />
+                        <View style={styles.quickPickInfo}>
+                          <Text style={[styles.quickPickTitle, { color: colors.text }]} numberOfLines={1}>
+                            {item.title}
+                          </Text>
+                          <Text style={[styles.quickPickArtist, { color: colors.textSecondary }]} numberOfLines={1}>
+                            {item.artist}
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          style={styles.dotsBtn}
+                          onPress={() => setSelectedTrack(item)}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        >
+                          <Ionicons name="ellipsis-horizontal" size={18} color={colors.textMuted} />
+                        </TouchableOpacity>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
                 </View>
               )}
 
@@ -310,8 +427,10 @@ export const HomeScreen = ({ navigation }: any) => {
                     onPress={() => navigation.navigate('LibraryTab', { screen: 'LibraryMain' })}
                     activeOpacity={0.7}
                   >
-                    <Text style={styles.sectionTitle}>Recently Played</Text>
-                    <Ionicons name="chevron-forward" size={18} color="#A1A1AA" style={{ marginLeft: 4 }} />
+                    <Text style={[styles.sectionTitle, { color: colors.text, paddingHorizontal: 0, marginBottom: 0 }]}>
+                      Recently Played
+                    </Text>
+                    <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} style={{ marginLeft: 4 }} />
                   </TouchableOpacity>
 
                   <FlatList
@@ -323,12 +442,16 @@ export const HomeScreen = ({ navigation }: any) => {
                     renderItem={({ item }) => (
                       <TouchableOpacity
                         style={styles.albumCard}
-                        activeOpacity={0.7}
+                        activeOpacity={0.75}
                         onPress={() => playTrack(item, { source: 'recently_played', tracks: history })}
                       >
                         <Artwork url={item.artworkUrl} size={135} style={styles.albumArt} />
-                        <Text style={styles.albumTitle} numberOfLines={1}>{item.title}</Text>
-                        <Text style={styles.albumArtist} numberOfLines={1}>{item.artist}</Text>
+                        <Text style={[styles.albumTitle, { color: colors.text }]} numberOfLines={1}>
+                          {item.title}
+                        </Text>
+                        <Text style={[styles.albumArtist, { color: colors.textSecondary }]} numberOfLines={1}>
+                          {item.artist}
+                        </Text>
                       </TouchableOpacity>
                     )}
                   />
@@ -339,8 +462,12 @@ export const HomeScreen = ({ navigation }: any) => {
               {topAlbums.length > 0 && (
                 <View style={styles.sectionContainer}>
                   <View style={styles.sectionHeaderCol}>
-                    <Text style={styles.sectionSubTag}>EXPLORE RELEASES</Text>
-                    <Text style={styles.sectionTitle}>Top Albums</Text>
+                    <Text style={[styles.sectionSubTag, { color: palette.brandElectricViolet }]}>
+                      EXPLORE RELEASES
+                    </Text>
+                    <Text style={[styles.sectionTitle, { color: colors.text, paddingHorizontal: 0, marginBottom: 0 }]}>
+                      Top Albums
+                    </Text>
                   </View>
 
                   <FlatList
@@ -352,12 +479,14 @@ export const HomeScreen = ({ navigation }: any) => {
                     renderItem={({ item }) => (
                       <TouchableOpacity
                         style={styles.albumCard}
-                        activeOpacity={0.7}
+                        activeOpacity={0.75}
                         onPress={() => navigation.navigate('AlbumDetail', { albumId: item.id, albumData: item })}
                       >
                         <Artwork url={item.artworkUrl} size={135} style={styles.albumArt} />
-                        <Text style={styles.albumTitle} numberOfLines={1}>{item.title}</Text>
-                        <Text style={styles.albumArtist} numberOfLines={1}>
+                        <Text style={[styles.albumTitle, { color: colors.text }]} numberOfLines={1}>
+                          {item.title}
+                        </Text>
+                        <Text style={[styles.albumArtist, { color: colors.textSecondary }]} numberOfLines={1}>
                           {item.artist} • {item.releaseYear || 'Album'}
                         </Text>
                       </TouchableOpacity>
@@ -370,8 +499,12 @@ export const HomeScreen = ({ navigation }: any) => {
               {topArtists.length > 0 && (
                 <View style={styles.sectionContainer}>
                   <View style={styles.sectionHeaderCol}>
-                    <Text style={styles.sectionSubTag}>DISCOVER TALENT</Text>
-                    <Text style={styles.sectionTitle}>Top Artists</Text>
+                    <Text style={[styles.sectionSubTag, { color: palette.brandElectricViolet }]}>
+                      DISCOVER TALENT
+                    </Text>
+                    <Text style={[styles.sectionTitle, { color: colors.text, paddingHorizontal: 0, marginBottom: 0 }]}>
+                      Top Artists
+                    </Text>
                   </View>
 
                   <FlatList
@@ -383,11 +516,18 @@ export const HomeScreen = ({ navigation }: any) => {
                     renderItem={({ item }) => (
                       <TouchableOpacity
                         style={styles.artistCircleCard}
-                        activeOpacity={0.7}
+                        activeOpacity={0.75}
                         onPress={() => navigation.navigate('Artist', { artistName: item.name })}
                       >
-                        <Image source={{ uri: item.artworkUrl }} style={styles.artistAvatar} />
-                        <Text style={styles.artistCardName} numberOfLines={1}>{item.name}</Text>
+                        <Artwork
+                          url={item.artworkUrl}
+                          size={86}
+                          iconName="person"
+                          style={styles.artistAvatar}
+                        />
+                        <Text style={[styles.artistCardName, { color: colors.text }]} numberOfLines={1}>
+                          {item.name}
+                        </Text>
                       </TouchableOpacity>
                     )}
                   />
@@ -397,31 +537,54 @@ export const HomeScreen = ({ navigation }: any) => {
           )}
         </ScrollView>
       ) : (
-        /* Video Mode Feed (as seen in Video 2 at 00:12) */
+        /* Video Mode Feed */
         <ScrollView
           style={styles.container}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 110, paddingHorizontal: 16 }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 120, paddingHorizontal: 16 }}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            !isOfflineOnly ? (
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => fetchHomeFeed(true)}
+                tintColor={palette.brandElectricViolet}
+                colors={[palette.brandElectricViolet]}
+              />
+            ) : undefined
+          }
         >
-          <View style={styles.greetingContainer}>
-            <Text style={styles.greetingText}>Videos</Text>
+          <View style={[styles.greetingContainer, { paddingHorizontal: 0 }]}>
+            <Text style={[styles.greetingText, { color: colors.text }]}>Music Videos</Text>
           </View>
 
           {feedLoading && videos.length === 0 ? (
-            <ActivityIndicator size="large" color="#FFFFFF" style={{ marginTop: 40 }} />
+            <ActivityIndicator size="large" color={palette.brandElectricViolet} style={{ marginTop: 40 }} />
+          ) : videos.length === 0 ? (
+            <View style={styles.emptyOfflineBox}>
+              <Ionicons name="videocam-outline" size={44} color={colors.textMuted} style={{ marginBottom: 12 }} />
+              <Text style={[styles.emptyOfflineTitle, { color: colors.text }]}>No Videos Loaded</Text>
+              <Text style={[styles.emptyOfflineDesc, { color: colors.textSecondary }]}>
+                Pull down to refresh or search for any song to watch its music video.
+              </Text>
+            </View>
           ) : (
             videos.map((vid, index) => (
               <TouchableOpacity
                 key={`vid-${vid.id}-${index}`}
                 style={styles.videoCard}
                 activeOpacity={0.85}
-                onPress={() => {
-                  playTrack(vid, { source: 'quick_picks', tracks: videos });
-                  navigation.navigate('NowPlaying');
-                }}
+                onPress={() => navigation.navigate('Video', { track: vid })}
               >
                 <View style={styles.thumbnailWrapper}>
-                  <Artwork url={vid.artworkUrl} size={width - 32} style={styles.videoThumbnail} />
+                  <Artwork
+                    url={vid.artworkUrl}
+                    size={VIDEO_CARD_WIDTH}
+                    iconName="videocam"
+                    style={styles.videoThumbnail}
+                  />
+                  <View style={[styles.videoPlayBadge, { backgroundColor: palette.brandOverlayStrong }]}>
+                    <Ionicons name="play" size={16} color="#FFFFFF" style={{ marginLeft: 2 }} />
+                  </View>
                   {vid.duration && (
                     <View style={styles.durationBadge}>
                       <Text style={styles.durationBadgeText}>{vid.duration}</Text>
@@ -430,17 +593,23 @@ export const HomeScreen = ({ navigation }: any) => {
                 </View>
 
                 <View style={styles.videoMetaRow}>
-                  <View style={styles.channelAvatarPlaceholder}>
-                    <Ionicons name="musical-notes" size={16} color="#FFFFFF" />
-                  </View>
+                  <BrandGradient horizontal={false} style={styles.channelAvatarPlaceholder}>
+                    <Ionicons name="videocam" size={16} color="#FFFFFF" />
+                  </BrandGradient>
                   <View style={styles.videoMetaInfo}>
-                    <Text style={styles.videoTitle} numberOfLines={2}>{vid.title}</Text>
-                    <Text style={styles.videoSubtitle} numberOfLines={1}>
-                      {vid.artist} • {vid.views || 'Trending'} • {vid.uploadedAt || 'Recently'}
+                    <Text style={[styles.videoTitle, { color: colors.text }]} numberOfLines={2}>
+                      {vid.title}
+                    </Text>
+                    <Text style={[styles.videoSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
+                      {vid.artist} • {vid.views || 'Trending'} • {vid.uploadedAt || 'HD Video'}
                     </Text>
                   </View>
-                  <TouchableOpacity style={styles.dotsBtn} onPress={() => setSelectedTrack(vid)}>
-                    <Ionicons name="ellipsis-vertical" size={18} color="#71717A" />
+                  <TouchableOpacity
+                    style={styles.dotsBtn}
+                    onPress={() => setSelectedTrack(vid)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Ionicons name="ellipsis-vertical" size={18} color={colors.textMuted} />
                   </TouchableOpacity>
                 </View>
               </TouchableOpacity>
@@ -467,19 +636,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    height: 48,
+    height: 52,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   pillDropdown: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 18,
+    borderWidth: 0.75,
   },
   pillText: {
-    color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
   },
   avatarBtn: {
@@ -489,30 +662,26 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#2A2A2E',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderWidth: 0.75,
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
   },
   dropdownMenu: {
     position: 'absolute',
-    left: 16,
+    right: 60,
     width: 170,
-    backgroundColor: '#1C1C1E',
     borderRadius: 14,
     paddingVertical: 6,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.5,
+    shadowOpacity: 0.35,
     shadowRadius: 14,
     elevation: 16,
-    borderWidth: 0.5,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderWidth: 0.75,
   },
   dropdownItem: {
     flexDirection: 'row',
@@ -734,7 +903,17 @@ const styles = StyleSheet.create({
   },
   videoThumbnail: {
     borderRadius: 12,
-    height: 190,
+    height: VIDEO_CARD_HEIGHT,
+  },
+  videoPlayBadge: {
+    position: 'absolute',
+    left: 10,
+    bottom: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   durationBadge: {
     position: 'absolute',
@@ -835,14 +1014,17 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     marginBottom: 20,
   },
+  emptyTurnOffWrap: {
+    borderRadius: 20,
+    overflow: 'hidden',
+  },
   emptyTurnOffBtn: {
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 20,
-    paddingVertical: 10,
+    paddingHorizontal: 22,
+    paddingVertical: 11,
     borderRadius: 20,
   },
   emptyTurnOffBtnText: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
   },

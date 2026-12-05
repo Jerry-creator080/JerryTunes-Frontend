@@ -22,6 +22,7 @@ interface LibraryContextType {
   deletePlaylist: (id: string) => Promise<void>;
   addTrackToPlaylist: (playlistId: string, track: Track) => Promise<void>;
   removeTrackFromPlaylist: (playlistId: string, trackId: string) => Promise<void>;
+  importLibraryBackup: (rawJson: string) => Promise<{ favoritesAdded: number; playlistsAdded: number }>;
 }
 
 const LibraryContext = createContext<LibraryContextType | undefined>(undefined);
@@ -162,6 +163,58 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [savePlaylists]
   );
 
+  const importLibraryBackup = useCallback(
+    async (rawJson: string): Promise<{ favoritesAdded: number; playlistsAdded: number }> => {
+      const parsed = JSON.parse(rawJson);
+      if (!parsed || typeof parsed !== 'object') {
+        throw new Error('Invalid backup format.');
+      }
+
+      let favoritesAdded = 0;
+      let playlistsAdded = 0;
+
+      if (Array.isArray(parsed.favorites)) {
+        const existingIds = new Set(favoritesRef.current.map(f => f.id));
+        const validNewFavs: Track[] = parsed.favorites.filter(
+          (t: any) => t && typeof t.id === 'string' && typeof t.title === 'string' && !existingIds.has(t.id)
+        );
+        if (validNewFavs.length > 0) {
+          const nextFavs = [...validNewFavs, ...favoritesRef.current];
+          favoritesRef.current = nextFavs;
+          setFavorites(nextFavs);
+          await AsyncStorage.setItem(FAVORITES_KEY, JSON.stringify(nextFavs));
+          favoritesAdded = validNewFavs.length;
+        }
+      }
+
+      if (Array.isArray(parsed.playlists)) {
+        const existingPlNames = new Set(playlistsRef.current.map(p => p.name.toLowerCase()));
+        const validNewPlaylists: Playlist[] = parsed.playlists
+          .filter(
+            (p: any) =>
+              p &&
+              typeof p.name === 'string' &&
+              p.name.trim().length > 0 &&
+              Array.isArray(p.tracks) &&
+              !existingPlNames.has(p.name.trim().toLowerCase())
+          )
+          .map((p: any) => ({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            name: p.name.trim(),
+            tracks: p.tracks.filter((t: any) => t && typeof t.id === 'string' && typeof t.title === 'string'),
+          }));
+
+        if (validNewPlaylists.length > 0) {
+          await savePlaylists([...playlistsRef.current, ...validNewPlaylists]);
+          playlistsAdded = validNewPlaylists.length;
+        }
+      }
+
+      return { favoritesAdded, playlistsAdded };
+    },
+    [savePlaylists]
+  );
+
   const value = useMemo<LibraryContextType>(
     () => ({
       favorites,
@@ -173,6 +226,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       deletePlaylist,
       addTrackToPlaylist,
       removeTrackFromPlaylist,
+      importLibraryBackup,
     }),
     [
       favorites,
@@ -184,6 +238,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       deletePlaylist,
       addTrackToPlaylist,
       removeTrackFromPlaylist,
+      importLibraryBackup,
     ]
   );
 

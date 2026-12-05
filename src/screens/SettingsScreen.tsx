@@ -10,22 +10,28 @@ import {
   Linking,
   Platform,
   Share,
+  Modal,
+  TextInput,
+  TouchableWithoutFeedback,
 } from 'react-native';
 import Slider from '@react-native-community/slider';
+import { File } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThemeContext, ThemeStyle } from '../context/ThemeContext';
 import { useTheme } from '../theme/useTheme';
 import { useSleepTimer } from '../context/SleepTimerContext';
 import { useOffline } from '../context/OfflineContext';
 import { useLibrary } from '../context/LibraryContext';
-import { useAudioSettings, AudioQuality, EqualizerPreset } from '../context/AudioSettingsContext';
+import { useAudioSettings, AudioQuality } from '../context/AudioSettingsContext';
 import { Ionicons } from '@expo/vector-icons';
 import { ActionSheet } from '../components/ActionSheet';
 import { SleepTimerModal } from '../components/SleepTimerModal';
+import { BrandGradient } from '../components/BrandGradient';
+import { JerryTunesLogo } from '../components/JerryTunesLogo';
 import { useNavigation } from '@react-navigation/native';
 
 export const SettingsScreen = () => {
-  const { colors, spacing, typography } = useTheme();
+  const { colors, palette, spacing, typography } = useTheme();
   const {
     themePreference,
     setThemePreference,
@@ -42,7 +48,7 @@ export const SettingsScreen = () => {
 
   const { remainingMinutes, isEndOfTrack, timerEndMs } = useSleepTimer();
   const { isOfflineOnly, setOfflineOnly, offlineTracks, downloadedAlbums } = useOffline();
-  const { favorites, playlists } = useLibrary();
+  const { favorites, playlists, importLibraryBackup } = useLibrary();
   const {
     streamingQuality,
     downloadQuality,
@@ -58,6 +64,8 @@ export const SettingsScreen = () => {
   const [showStreamQualityModal, setShowStreamQualityModal] = useState(false);
   const [showDownloadQualityModal, setShowDownloadQualityModal] = useState(false);
   const [showEqModal, setShowEqModal] = useState(false);
+  const [showBackupModal, setShowBackupModal] = useState(false);
+  const [restoreJsonText, setRestoreJsonText] = useState('');
 
   const themeStyles: {
     id: ThemeStyle;
@@ -137,17 +145,62 @@ export const SettingsScreen = () => {
   };
 
   const handleBackupSummary = () => {
-    const summary = `Favorites: ${favorites.length} songs\nPlaylists: ${playlists.length}\nOffline Tracks: ${offlineTracks.length}\nDownloaded Albums: ${downloadedAlbums.length}`;
-    Alert.alert('Local Library Backup', summary, [
-      { text: 'OK', style: 'cancel' },
+    setRestoreJsonText('');
+    setShowBackupModal(true);
+  };
+
+  const handleExportBackup = () => {
+    const payload = JSON.stringify(
       {
-        text: 'Export JSON',
-        onPress: () => {
-          const payload = JSON.stringify({ favorites, playlists }, null, 2);
-          Share.share({ message: payload, title: 'JerryTunes Library Backup' }).catch(() => {});
-        },
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        favorites,
+        playlists,
       },
-    ]);
+      null,
+      2
+    );
+    Share.share({ message: payload, title: 'JerryTunes Library Backup' }).catch(() => {});
+  };
+
+  const handlePickBackupFile = async () => {
+    try {
+      const picked = await File.pickFileAsync({
+        mimeTypes: ['application/json', 'text/plain'],
+        multipleFiles: false,
+      });
+      const file = Array.isArray(picked) ? picked[0] : picked;
+      if (!file) return;
+      const content = await file.text();
+      const result = await importLibraryBackup(content);
+      setShowBackupModal(false);
+      Alert.alert(
+        'Backup Restored',
+        `Imported ${result.favoritesAdded} favorite(s) and ${result.playlistsAdded} playlist(s).`
+      );
+    } catch (e: any) {
+      if (e?.message && !String(e.message).toLowerCase().includes('cancel')) {
+        Alert.alert('Restore Failed', e.message || 'Could not read the selected backup file.');
+      }
+    }
+  };
+
+  const handlePasteRestore = async () => {
+    if (!restoreJsonText.trim()) {
+      Alert.alert('Empty Backup', 'Paste your JSON backup text or choose a .json file above.');
+      return;
+    }
+    try {
+      const result = await importLibraryBackup(restoreJsonText.trim());
+      setShowBackupModal(false);
+      setRestoreJsonText('');
+      Alert.alert(
+        'Backup Restored',
+        `Imported ${result.favoritesAdded} favorite(s) and ${result.playlistsAdded} playlist(s).`
+      );
+    } catch (e: any) {
+      Alert.alert('Invalid JSON', e?.message || 'Could not parse backup JSON.');
+    }
   };
 
   const handleRate = () => {
@@ -221,6 +274,14 @@ export const SettingsScreen = () => {
         contentContainerStyle={{ paddingBottom: insets.bottom + 110 }}
         showsVerticalScrollIndicator={false}
       >
+        {/* Official Brand Hero Card */}
+        <View style={[styles.brandBannerCard, { backgroundColor: colors.surface, borderColor: colors.primaryBorder }]}>
+          <JerryTunesLogo size="md" isDark={isDark} />
+          <Text style={[styles.brandBannerSub, { color: colors.textSecondary }]}>
+            {favorites.length} liked songs • {playlists.length} playlists • {offlineTracks.length} offline files
+          </Text>
+        </View>
+
         {/* Playback & Offline Mode */}
         <Text style={[styles.groupHeader, { color: colors.textSecondary }]}>PLAYBACK & OFFLINE</Text>
         <View style={[styles.section, { backgroundColor: colors.surface }]}>
@@ -273,8 +334,8 @@ export const SettingsScreen = () => {
           )}
           {renderRow(
             'options-outline',
-            'Equalizer Preset',
-            getPresetLabel(equalizerPreset),
+            'Sound Profile Label',
+            `${getPresetLabel(equalizerPreset)} (tag only — device DSP uses Android system EQ)`,
             () => setShowEqModal(true)
           )}
         </View>
@@ -404,7 +465,7 @@ export const SettingsScreen = () => {
                     styles.presetChip,
                     {
                       borderColor: isSelected ? colors.primary : colors.border,
-                      backgroundColor: isSelected ? 'rgba(10, 132, 255, 0.15)' : 'transparent',
+                      backgroundColor: isSelected ? colors.primarySurface : 'transparent',
                     }
                   ]}
                   onPress={() => setGlassOpacity(preset.value)}
@@ -451,10 +512,10 @@ export const SettingsScreen = () => {
           )}
           {renderRow(
             'star-outline',
-            'Subscription',
-            '$3/mo or $60/lifetime',
+            'JerryTunes Membership',
+            'All-Access Preview',
             () => navigation.navigate('Subscription'),
-            '#FFD700'
+            palette.brandElectricViolet
           )}
         </View>
 
@@ -495,6 +556,71 @@ export const SettingsScreen = () => {
         visible={showSleepTimerModal}
         onClose={() => setShowSleepTimerModal(false)}
       />
+
+      {/* Backup & Restore Modal */}
+      <Modal
+        visible={showBackupModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowBackupModal(false)}
+      >
+        <TouchableWithoutFeedback onPress={() => setShowBackupModal(false)}>
+          <View style={styles.modalBackdrop}>
+            <TouchableWithoutFeedback>
+              <View style={[styles.backupCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <Text style={[styles.backupTitle, { color: colors.text }]}>Backup & Restore</Text>
+                <Text style={[styles.backupStats, { color: colors.textSecondary }]}>
+                  Favorites: {favorites.length} • Playlists: {playlists.length} • Offline Files: {offlineTracks.length} • Albums: {downloadedAlbums.length}
+                </Text>
+
+                <TouchableOpacity onPress={handleExportBackup} style={styles.backupPrimaryWrap} activeOpacity={0.85}>
+                  <BrandGradient style={styles.backupPrimaryBtn}>
+                    <Ionicons name="share-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                    <Text style={styles.backupPrimaryText}>Export Library JSON</Text>
+                  </BrandGradient>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={handlePickBackupFile}
+                  style={[styles.backupSecondaryBtn, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="folder-open-outline" size={18} color={colors.primary} style={{ marginRight: 8 }} />
+                  <Text style={[styles.backupSecondaryText, { color: colors.text }]}>Restore from JSON File</Text>
+                </TouchableOpacity>
+
+                <Text style={[styles.orLabel, { color: colors.textMuted }]}>OR PASTE JSON BACKUP</Text>
+                <TextInput
+                  style={[
+                    styles.restoreInput,
+                    { backgroundColor: colors.surfaceElevated, color: colors.text, borderColor: colors.border },
+                  ]}
+                  multiline
+                  placeholder='{"favorites": [...], "playlists": [...]}'
+                  placeholderTextColor={colors.textMuted}
+                  value={restoreJsonText}
+                  onChangeText={setRestoreJsonText}
+                />
+
+                <View style={styles.backupFooterRow}>
+                  <TouchableOpacity
+                    style={[styles.backupFootBtn, { backgroundColor: colors.surfaceElevated }]}
+                    onPress={() => setShowBackupModal(false)}
+                  >
+                    <Text style={{ color: colors.textSecondary, fontWeight: '600' }}>Close</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.backupFootBtn, { backgroundColor: palette.brandRoyalPurple }]}
+                    onPress={handlePasteRestore}
+                  >
+                    <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Restore Pasted</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
     </View>
   );
 };
@@ -689,5 +815,98 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginVertical: 32,
     fontSize: 12,
+  },
+  brandBannerCard: {
+    marginHorizontal: 16,
+    marginTop: 16,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'flex-start',
+  },
+  brandBannerSub: {
+    fontSize: 12,
+    marginTop: 8,
+    fontWeight: '500',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  backupCard: {
+    width: '100%',
+    maxWidth: 380,
+    borderRadius: 18,
+    padding: 20,
+    borderWidth: 0.75,
+  },
+  backupTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  backupStats: {
+    fontSize: 12,
+    lineHeight: 17,
+    marginBottom: 16,
+  },
+  backupPrimaryWrap: {
+    borderRadius: 12,
+    overflow: 'hidden',
+    marginBottom: 10,
+  },
+  backupPrimaryBtn: {
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+  },
+  backupPrimaryText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  backupSecondaryBtn: {
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 0.75,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  backupSecondaryText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  orLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    marginBottom: 6,
+  },
+  restoreInput: {
+    height: 76,
+    borderRadius: 10,
+    borderWidth: 0.75,
+    padding: 10,
+    fontSize: 12,
+    textAlignVertical: 'top',
+    marginBottom: 14,
+  },
+  backupFooterRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  backupFootBtn: {
+    flex: 1,
+    height: 40,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

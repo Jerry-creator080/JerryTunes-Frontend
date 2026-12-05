@@ -1,17 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  View, 
-  FlatList, 
-  StyleSheet, 
-  ActivityIndicator, 
-  Text, 
-  TouchableOpacity, 
-  TextInput, 
-  ScrollView, 
-  Image, 
-  Dimensions, 
-  Alert,
-  Keyboard
+import {
+  View,
+  FlatList,
+  StyleSheet,
+  ActivityIndicator,
+  Text,
+  TouchableOpacity,
+  TextInput,
+  ScrollView,
+  Dimensions,
+  Keyboard,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAudio } from '../context/AudioContext';
@@ -22,18 +20,21 @@ import { Artwork } from '../components/Artwork';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import { useTheme } from '../theme/useTheme';
+import { palette } from '../theme/colors';
+import { BrandGradient } from '../components/BrandGradient';
 import { API_URL, fetchWithTimeout, parseApiError } from '../config/api';
 
 const { width } = Dimensions.get('window');
 const TILE_WIDTH = (width - 44) / 2;
 
 const GENRE_TILES = [
-  { id: 'g1', title: 'New releases', bg: '#4A148C' },
-  { id: 'g2', title: 'Charts', bg: '#311B92' },
-  { id: 'g3', title: 'Moods & genres', bg: '#880E4F' },
-  { id: 'g4', title: 'Chill', bg: '#4A154B' },
-  { id: 'g5', title: 'Commute', bg: '#BF360C' },
-  { id: 'g6', title: 'Energize', bg: '#C2185B' },
+  { id: 'g1', title: 'New releases', bg: palette.genreTileColors[0] },
+  { id: 'g2', title: 'Charts', bg: palette.genreTileColors[1] },
+  { id: 'g3', title: 'Moods & genres', bg: palette.genreTileColors[2] },
+  { id: 'g4', title: 'Chill', bg: palette.genreTileColors[3] },
+  { id: 'g5', title: 'Focus & Study', bg: palette.genreTileColors[4] },
+  { id: 'g6', title: 'Energize', bg: palette.genreTileColors[5] },
 ];
 
 const TRENDING_SUGGESTIONS = [
@@ -54,21 +55,17 @@ export const SearchScreen = () => {
   const [activeFilter, setActiveFilter] = useState<'All' | 'Songs' | 'Albums' | 'Artists' | 'Playlists'>('All');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [searchHistory, setSearchHistory] = useState<string[]>([
-    'Teo palm trees',
-    'harry hudson',
-    'Gta vi songs',
-    'tairay naam kaavish',
-    'Ahmed aamir raahi'
-  ]);
+  const [searchHistory, setSearchHistory] = useState<string[]>([]);
   const [selectedTrack, setSelectedTrack] = useState<any>(null);
 
   const { playTrack, currentTrack, isPlaying, isBuffering, pause, resume } = useAudio();
   const { isOfflineOnly, offlineTracks, downloadedAlbums, offlineMetadata } = useOffline();
   const { history } = useHistory();
+  const { colors, palette, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const searchTimeoutRef = useRef<any>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
   const inputRef = useRef<any>(null);
 
   useEffect(() => {
@@ -98,11 +95,18 @@ export const SearchScreen = () => {
   const executeSearch = async (text: string, filterOverride?: 'All' | 'Songs' | 'Albums' | 'Artists' | 'Playlists') => {
     const query = text.trim();
     if (!query) {
+      if (searchAbortRef.current) searchAbortRef.current.abort();
       setResults([]);
       setMatchedAlbums([]);
       setLoading(false);
       return;
     }
+
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
 
     setLoading(true);
     setError(null);
@@ -142,7 +146,7 @@ export const SearchScreen = () => {
       if (filter === 'All') {
         const itunesAlbumsPromise = fetchWithTimeout(
           `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=album&limit=6`,
-          { timeout: 8000 }
+          { timeout: 8000, signal: controller.signal }
         )
           .then(r => r.json())
           .then(data => {
@@ -162,14 +166,16 @@ export const SearchScreen = () => {
           .catch(() => []);
 
         const [mainRes, albData] = await Promise.all([
-          fetchWithTimeout(endpoint, { timeout: 12000 }),
+          fetchWithTimeout(endpoint, { timeout: 12000, signal: controller.signal }),
           itunesAlbumsPromise
         ]);
 
+        if (controller.signal.aborted) return;
         setMatchedAlbums(albData);
 
         if (mainRes.ok) {
           const data = await mainRes.json();
+          if (controller.signal.aborted) return;
           setResults(Array.isArray(data) ? data : []);
           const updated = [query, ...searchHistory.filter(q => q.toLowerCase() !== query.toLowerCase())].slice(0, 10);
           saveHistory(updated);
@@ -177,9 +183,11 @@ export const SearchScreen = () => {
           setError(await parseApiError(mainRes, 'Failed to fetch search results'));
         }
       } else {
-        const res = await fetchWithTimeout(endpoint, { timeout: 12000 });
+        const res = await fetchWithTimeout(endpoint, { timeout: 12000, signal: controller.signal });
+        if (controller.signal.aborted) return;
         if (res.ok) {
           const data = await res.json();
+          if (controller.signal.aborted) return;
           if (filter === 'Albums' && data.results) {
             const formatted = data.results.map((item: any) => ({
               id: String(item.collectionId),
@@ -201,9 +209,13 @@ export const SearchScreen = () => {
         }
       }
     } catch (e: any) {
-      setError('Network error searching tracks');
+      if (e?.name !== 'AbortError' && !controller.signal.aborted) {
+        setError('Network error searching tracks');
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   };
 
@@ -211,6 +223,9 @@ export const SearchScreen = () => {
     if (searchTimeoutRef.current) {
       clearTimeout(searchTimeoutRef.current);
       searchTimeoutRef.current = null;
+    }
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
     }
     setSearchQuery('');
     setResults([]);
@@ -228,15 +243,18 @@ export const SearchScreen = () => {
     }
 
     if (!text.trim()) {
+      if (searchAbortRef.current) searchAbortRef.current.abort();
       setResults([]);
       setMatchedAlbums([]);
       setLoading(false);
       return;
     }
 
+    setLoading(true);
+    setError(null);
     searchTimeoutRef.current = setTimeout(() => {
       executeSearch(text);
-    }, 400);
+    }, 350);
   };
 
   const handleFilterChange = (filter: 'All' | 'Songs' | 'Albums' | 'Artists' | 'Playlists') => {
@@ -273,44 +291,43 @@ export const SearchScreen = () => {
   const topResult = results.length > 0 ? results[0] : null;
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
+    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
       {/* Offline Mode Search Banner */}
       {isOfflineOnly && (
         <View style={styles.offlineSearchNotice}>
-          <Ionicons name="cloud-offline" size={16} color="#FF9500" style={{ marginRight: 6 }} />
+          <Ionicons name="cloud-offline" size={16} color={palette.amber} style={{ marginRight: 6 }} />
           <Text style={styles.offlineNoticeText}>Offline Search — Searching downloaded files</Text>
         </View>
       )}
 
       {/* Search Header */}
       <View style={styles.headerArea}>
-        <View style={styles.searchBarContainer}>
-          <Ionicons name="search" size={20} color="#8E8E93" style={{ marginRight: 8 }} />
+        <View
+          style={[
+            styles.searchBarContainer,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Ionicons name="search" size={19} color={colors.textMuted} style={{ marginRight: 8 }} />
           <TextInput
             ref={inputRef}
-            style={styles.searchInput}
-            placeholder={isOfflineOnly ? "Search downloaded tracks & albums" : "Songs, artists, albums or a link"}
-            placeholderTextColor="#8E8E93"
+            style={[styles.searchInput, { color: colors.text }]}
+            placeholder={isOfflineOnly ? 'Search downloaded tracks & albums' : 'Songs, artists, albums...'}
+            placeholderTextColor={colors.textMuted}
             value={searchQuery}
             onChangeText={handleSearch}
             returnKeyType="search"
             autoCapitalize="none"
           />
-          {searchQuery.length > 0 ? (
-            <TouchableOpacity 
-              onPress={handleClearSearch} 
+          {searchQuery.length > 0 && (
+            <TouchableOpacity
+              onPress={handleClearSearch}
               style={styles.inputActionBtn}
               hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
               activeOpacity={0.7}
+              accessibilityLabel="Clear search"
             >
-              <Ionicons name="close-circle" size={19} color="#8E8E93" />
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity 
-              style={styles.inputActionBtn}
-              onPress={() => Alert.alert('Voice Search', 'To use voice search, tap the microphone button on your device keyboard while typing.')}
-            >
-              <Ionicons name="mic-outline" size={20} color="#FFFFFF" />
+              <Ionicons name="close-circle" size={19} color={colors.textMuted} />
             </TouchableOpacity>
           )}
         </View>
@@ -318,18 +335,33 @@ export const SearchScreen = () => {
         {/* Filter Chips Row (Visible when searching) */}
         {searchQuery.length > 0 && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filtersScroll}>
-            {(['All', 'Songs', 'Albums', 'Artists', 'Playlists'] as const).map(filter => (
-              <TouchableOpacity
-                key={filter}
-                style={[styles.filterChip, activeFilter === filter && styles.filterChipActive]}
-                onPress={() => handleFilterChange(filter)}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.filterChipText, activeFilter === filter && styles.filterChipTextActive]}>
-                  {filter}
-                </Text>
-              </TouchableOpacity>
-            ))}
+            {(['All', 'Songs', 'Albums', 'Artists', 'Playlists'] as const).map(filter => {
+              const isSelected = activeFilter === filter;
+              return (
+                <TouchableOpacity
+                  key={filter}
+                  style={[
+                    styles.filterChip,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
+                    isSelected && {
+                      backgroundColor: palette.brandRoyalPurple,
+                      borderColor: palette.brandElectricViolet,
+                    },
+                  ]}
+                  onPress={() => handleFilterChange(filter)}
+                  activeOpacity={0.7}
+                >
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      { color: isSelected ? '#FFFFFF' : colors.textSecondary },
+                    ]}
+                  >
+                    {filter}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </ScrollView>
         )}
       </View>
@@ -337,26 +369,31 @@ export const SearchScreen = () => {
       {/* Main Content Area */}
       {searchQuery.trim().length === 0 ? (
         /* Empty State: Trending Suggestions + Recent Searches + Moods & Genres */
-        <ScrollView 
-          contentContainerStyle={{ paddingBottom: insets.bottom + 110, paddingHorizontal: 16 }}
+        <ScrollView
+          contentContainerStyle={{ paddingBottom: insets.bottom + 120, paddingHorizontal: 16 }}
           showsVerticalScrollIndicator={false}
         >
           {/* Trending Suggestions Pills */}
           {!isOfflineOnly && (
             <View style={styles.trendingSection}>
               <View style={styles.trendingHeaderRow}>
-                <Ionicons name="flash" size={14} color="#FFD700" style={{ marginRight: 4 }} />
-                <Text style={styles.trendingLabel}>TRENDING SEARCHES</Text>
+                <Ionicons name="sparkles" size={14} color={palette.brandElectricViolet} style={{ marginRight: 5 }} />
+                <Text style={[styles.trendingLabel, { color: colors.textSecondary }]}>
+                  TRENDING SEARCHES
+                </Text>
               </View>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.trendingScroll}>
                 {TRENDING_SUGGESTIONS.map((item, idx) => (
                   <TouchableOpacity
                     key={`trend-${idx}`}
-                    style={styles.trendingPill}
+                    style={[
+                      styles.trendingPill,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}
                     onPress={() => selectQuery(item)}
                     activeOpacity={0.7}
                   >
-                    <Text style={styles.trendingPillText}>{item}</Text>
+                    <Text style={[styles.trendingPillText, { color: colors.text }]}>{item}</Text>
                   </TouchableOpacity>
                 ))}
               </ScrollView>
@@ -367,22 +404,33 @@ export const SearchScreen = () => {
           {searchHistory.length > 0 && (
             <View style={styles.recentSection}>
               <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionHeaderTitle}>Recent</Text>
+                <Text style={[styles.sectionHeaderTitle, { color: colors.text }]}>Recent</Text>
                 <TouchableOpacity onPress={clearHistory}>
-                  <Text style={styles.clearText}>Clear</Text>
+                  <Text style={[styles.clearText, { color: palette.brandElectricViolet }]}>Clear</Text>
                 </TouchableOpacity>
               </View>
 
               {searchHistory.map((query, idx) => (
-                <TouchableOpacity
-                  key={`hist-${idx}`}
-                  style={styles.recentRow}
-                  activeOpacity={0.7}
-                  onPress={() => selectQuery(query)}
-                >
-                  <Ionicons name="time-outline" size={18} color="#8E8E93" style={{ marginRight: 12 }} />
-                  <Text style={styles.recentQueryText}>{query}</Text>
-                </TouchableOpacity>
+                <View key={`hist-${idx}`} style={styles.recentRow}>
+                  <TouchableOpacity
+                    style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
+                    activeOpacity={0.7}
+                    onPress={() => selectQuery(query)}
+                  >
+                    <Ionicons name="time-outline" size={18} color={colors.textMuted} style={{ marginRight: 12 }} />
+                    <Text style={[styles.recentQueryText, { color: colors.text }]} numberOfLines={1}>
+                      {query}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => saveHistory(searchHistory.filter((_, i) => i !== idx))}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    style={{ padding: 4 }}
+                    accessibilityLabel={`Remove ${query} from history`}
+                  >
+                    <Ionicons name="close" size={16} color={colors.textMuted} />
+                  </TouchableOpacity>
+                </View>
               ))}
             </View>
           )}
@@ -390,7 +438,7 @@ export const SearchScreen = () => {
           {/* Moods & Genres Section */}
           {!isOfflineOnly && (
             <View style={styles.genresSection}>
-              <Text style={styles.sectionHeaderTitle}>Moods & genres</Text>
+              <Text style={[styles.sectionHeaderTitle, { color: colors.text }]}>Moods & genres</Text>
 
               <View style={styles.genresGrid}>
                 {GENRE_TILES.map(tile => (
@@ -409,30 +457,32 @@ export const SearchScreen = () => {
         </ScrollView>
       ) : (
         /* Results View */
-        <ScrollView 
-          contentContainerStyle={{ paddingBottom: insets.bottom + 110, paddingHorizontal: 16 }}
+        <ScrollView
+          contentContainerStyle={{ paddingBottom: insets.bottom + 120, paddingHorizontal: 16 }}
           showsVerticalScrollIndicator={false}
         >
           {loading ? (
-            <ActivityIndicator size="large" color="#FFFFFF" style={{ marginTop: 40 }} />
+            <ActivityIndicator size="large" color={palette.brandElectricViolet} style={{ marginTop: 40 }} />
           ) : error ? (
             <View style={styles.centerBox}>
-              <Text style={styles.errorText}>{error}</Text>
+              <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>
               <TouchableOpacity
-                style={styles.retryBtn}
+                style={styles.retryBtnWrap}
                 onPress={() => executeSearch(searchQuery)}
-                activeOpacity={0.8}
+                activeOpacity={0.85}
               >
-                <Text style={styles.retryBtnText}>Retry</Text>
+                <BrandGradient style={styles.retryBtn}>
+                  <Text style={styles.retryBtnText}>Retry</Text>
+                </BrandGradient>
               </TouchableOpacity>
             </View>
           ) : results.length === 0 && matchedAlbums.length === 0 ? (
             <View style={styles.centerBox}>
-              <Text style={styles.emptyTitle}>No results found</Text>
-              <Text style={styles.emptySubtitle}>
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>No results found</Text>
+              <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
                 {isOfflineOnly
-                  ? "No downloaded items match your search. Try another query or disable Offline Mode."
-                  : "Try searching for a different song, artist, or album."}
+                  ? 'No downloaded items match your search. Try another query or disable Offline Mode.'
+                  : 'Try searching for a different song, artist, or album.'}
               </Text>
             </View>
           ) : (
@@ -440,28 +490,43 @@ export const SearchScreen = () => {
               {/* Top Result Card */}
               {(activeFilter === 'All' || activeFilter === 'Artists') && topResult && (
                 <View style={styles.topResultSection}>
-                  <Text style={styles.subSectionTitle}>Top result</Text>
-                  
-                  <TouchableOpacity 
-                    style={styles.topResultCard}
+                  <Text style={[styles.subSectionTitle, { color: colors.text }]}>Top result</Text>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.topResultCard,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}
                     activeOpacity={0.85}
-                    onPress={() => navigation.navigate('Artist', { artistName: topResult.artist, channelId: topResult.channelId })}
+                    onPress={() =>
+                      navigation.navigate('Artist', {
+                        artistName: topResult.artist,
+                        channelId: topResult.channelId,
+                      })
+                    }
                   >
                     <Artwork url={topResult.artworkUrl} size={68} style={styles.topResultArt} />
                     <View style={styles.topResultInfo}>
-                      <Text style={styles.topResultName} numberOfLines={1}>{topResult.artist}</Text>
-                      <Text style={styles.topResultCategory}>Artist • Popular YouTube Creator</Text>
+                      <Text style={[styles.topResultName, { color: colors.text }]} numberOfLines={1}>
+                        {topResult.artist}
+                      </Text>
+                      <Text style={[styles.topResultCategory, { color: colors.textSecondary }]}>
+                        Artist
+                      </Text>
                     </View>
                     <TouchableOpacity
-                      style={styles.topResultPlayBtn}
+                      style={styles.topResultPlayBtnWrap}
                       onPress={() => handleInstantPlayToggle(topResult)}
-                      activeOpacity={0.8}
+                      activeOpacity={0.85}
                     >
-                      <Ionicons
-                        name={currentTrack?.id === topResult.id && isPlaying ? 'pause' : 'play'}
-                        size={20}
-                        color="#000000"
-                      />
+                      <BrandGradient horizontal={false} style={styles.topResultPlayBtn}>
+                        <Ionicons
+                          name={currentTrack?.id === topResult.id && isPlaying ? 'pause' : 'play'}
+                          size={19}
+                          color="#FFFFFF"
+                          style={{ marginLeft: currentTrack?.id === topResult.id && isPlaying ? 0 : 2 }}
+                        />
+                      </BrandGradient>
                     </TouchableOpacity>
                   </TouchableOpacity>
                 </View>
@@ -470,18 +535,22 @@ export const SearchScreen = () => {
               {/* Direct Matching Albums Carousel (in "All" mode) */}
               {activeFilter === 'All' && matchedAlbums.length > 0 && (
                 <View style={styles.matchedAlbumsSection}>
-                  <Text style={styles.subSectionTitle}>Albums</Text>
+                  <Text style={[styles.subSectionTitle, { color: colors.text }]}>Albums</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.matchedAlbumsScroll}>
                     {matchedAlbums.map((alb, idx) => (
                       <TouchableOpacity
                         key={`match-alb-${alb.id}-${idx}`}
                         style={styles.albumChipCard}
-                        activeOpacity={0.7}
+                        activeOpacity={0.75}
                         onPress={() => navigation.navigate('AlbumDetail', { albumId: alb.id, albumData: alb })}
                       >
                         <Artwork url={alb.artworkUrl} size={110} style={styles.albumChipArt} />
-                        <Text style={styles.albumChipTitle} numberOfLines={1}>{alb.title}</Text>
-                        <Text style={styles.albumChipArtist} numberOfLines={1}>{alb.artist}</Text>
+                        <Text style={[styles.albumChipTitle, { color: colors.text }]} numberOfLines={1}>
+                          {alb.title}
+                        </Text>
+                        <Text style={[styles.albumChipArtist, { color: colors.textSecondary }]} numberOfLines={1}>
+                          {alb.artist}
+                        </Text>
                       </TouchableOpacity>
                     ))}
                   </ScrollView>
@@ -491,50 +560,60 @@ export const SearchScreen = () => {
               {/* Results by Category */}
               {activeFilter === 'Albums' ? (
                 <View style={styles.resultsListSection}>
-                  <Text style={styles.subSectionTitle}>Albums</Text>
+                  <Text style={[styles.subSectionTitle, { color: colors.text }]}>Albums</Text>
                   {results.slice(0, 15).map((alb, idx) => (
                     <TouchableOpacity
                       key={`alb-res-${alb.id}-${idx}`}
-                      style={styles.playlistResultRow}
+                      style={[styles.playlistResultRow, { borderBottomColor: colors.border }]}
                       activeOpacity={0.7}
                       onPress={() => navigation.navigate('AlbumDetail', { albumId: alb.id, albumData: alb })}
                     >
                       <Artwork url={alb.artworkUrl} size={50} style={styles.playlistResultArt} />
                       <View style={styles.songResultInfo}>
-                        <Text style={styles.songResultTitle} numberOfLines={1}>{alb.title}</Text>
-                        <Text style={styles.songResultArtist} numberOfLines={1}>
-                          {alb.artist} {alb.releaseYear ? `• ${alb.releaseYear}` : ''} {alb.trackCount ? `• ${alb.trackCount} tracks` : ''}
+                        <Text style={[styles.songResultTitle, { color: colors.text }]} numberOfLines={1}>
+                          {alb.title}
+                        </Text>
+                        <Text style={[styles.songResultArtist, { color: colors.textSecondary }]} numberOfLines={1}>
+                          {alb.artist} {alb.releaseYear ? `• ${alb.releaseYear}` : ''}{' '}
+                          {alb.trackCount ? `• ${alb.trackCount} tracks` : ''}
                         </Text>
                       </View>
-                      <Ionicons name="chevron-forward" size={18} color="#71717A" />
+                      <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
                     </TouchableOpacity>
                   ))}
                 </View>
               ) : activeFilter === 'Playlists' ? (
                 <View style={styles.resultsListSection}>
-                  <Text style={styles.subSectionTitle}>Playlists</Text>
+                  <Text style={[styles.subSectionTitle, { color: colors.text }]}>Playlists</Text>
                   {results.slice(0, 15).map((pl, idx) => (
                     <TouchableOpacity
                       key={`pl-${pl.id}-${idx}`}
-                      style={styles.playlistResultRow}
+                      style={[styles.playlistResultRow, { borderBottomColor: colors.border }]}
                       activeOpacity={0.7}
-                      onPress={() => navigation.navigate('Artist', { artistName: pl.artist || pl.title, channelId: pl.channelId })}
+                      onPress={() =>
+                        navigation.navigate('Artist', {
+                          artistName: pl.artist || pl.title,
+                          channelId: pl.channelId,
+                        })
+                      }
                     >
                       <Artwork url={pl.artworkUrl} size={50} style={styles.playlistResultArt} />
                       <View style={styles.songResultInfo}>
-                        <Text style={styles.songResultTitle} numberOfLines={1}>{pl.title}</Text>
-                        <Text style={styles.songResultArtist} numberOfLines={1}>
-                          {pl.artist || 'YouTube'} {pl.videoCount ? `• ${pl.videoCount} videos` : ''}
+                        <Text style={[styles.songResultTitle, { color: colors.text }]} numberOfLines={1}>
+                          {pl.title}
+                        </Text>
+                        <Text style={[styles.songResultArtist, { color: colors.textSecondary }]} numberOfLines={1}>
+                          {pl.artist || 'Artist'} {pl.videoCount ? `• ${pl.videoCount} tracks` : ''}
                         </Text>
                       </View>
-                      <Ionicons name="chevron-forward" size={18} color="#71717A" />
+                      <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
                     </TouchableOpacity>
                   ))}
                 </View>
               ) : (
                 /* Songs List with Instant Play Button */
                 <View style={styles.resultsListSection}>
-                  <Text style={styles.subSectionTitle}>
+                  <Text style={[styles.subSectionTitle, { color: colors.text }]}>
                     {activeFilter === 'Artists' ? 'Artist Tracks' : 'Songs'}
                   </Text>
                   {results.slice(0, activeFilter === 'Songs' ? 25 : 15).map((item, idx) => {
@@ -544,26 +623,29 @@ export const SearchScreen = () => {
                     return (
                       <TouchableOpacity
                         key={`res-${item.id}-${idx}`}
-                        style={[styles.songResultRow, isItemActive && styles.songResultRowActive]}
+                        style={[
+                          styles.songResultRow,
+                          isItemActive && { backgroundColor: colors.primarySurface },
+                        ]}
                         activeOpacity={0.7}
                         onPress={() => playTrack(item, { source: 'search', tracks: results })}
                       >
-                        {/* Instant Play Preview Button */}
                         <TouchableOpacity
                           style={[
                             styles.instantPlayBtn,
-                            isItemActive && { backgroundColor: '#1DB954' }
+                            { backgroundColor: colors.pillBackground },
+                            isItemActive && { backgroundColor: palette.brandElectricViolet },
                           ]}
                           onPress={() => handleInstantPlayToggle(item)}
                           activeOpacity={0.7}
                         >
                           {isItemActive && isBuffering ? (
-                            <ActivityIndicator size="small" color="#000000" />
+                            <ActivityIndicator size="small" color="#FFFFFF" />
                           ) : (
                             <Ionicons
-                              name={isItemPlaying ? "pause" : "play"}
-                              size={14}
-                              color={isItemActive ? "#000000" : "#FFFFFF"}
+                              name={isItemPlaying ? 'pause' : 'play'}
+                              size={13}
+                              color={isItemActive ? '#FFFFFF' : colors.text}
                               style={{ marginLeft: isItemPlaying ? 0 : 2 }}
                             />
                           )}
@@ -574,22 +656,34 @@ export const SearchScreen = () => {
                           <Text
                             style={[
                               styles.songResultTitle,
-                              isItemActive && { color: '#1DB954', fontWeight: '700' }
+                              {
+                                color: isItemActive
+                                  ? isDark
+                                    ? palette.brandSoftLavender
+                                    : palette.brandRoyalPurple
+                                  : colors.text,
+                                fontWeight: isItemActive ? '700' : '600',
+                              },
                             ]}
                             numberOfLines={1}
                           >
                             {item.title}
                           </Text>
-                          <Text style={styles.songResultArtist} numberOfLines={1}>{item.artist}</Text>
+                          <Text style={[styles.songResultArtist, { color: colors.textSecondary }]} numberOfLines={1}>
+                            {item.artist}
+                          </Text>
                         </View>
                         {item.duration && (
-                          <Text style={styles.songResultDuration}>{item.duration}</Text>
+                          <Text style={[styles.songResultDuration, { color: colors.textMuted }]}>
+                            {item.duration}
+                          </Text>
                         )}
-                        <TouchableOpacity 
-                          style={styles.dotsBtn} 
+                        <TouchableOpacity
+                          style={styles.dotsBtn}
                           onPress={() => setSelectedTrack(item)}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                         >
-                          <Ionicons name="ellipsis-horizontal" size={18} color="#71717A" />
+                          <Ionicons name="ellipsis-horizontal" size={18} color={colors.textMuted} />
                         </TouchableOpacity>
                       </TouchableOpacity>
                     );
@@ -722,7 +816,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   clearText: {
-    color: '#0A84FF',
     fontSize: 14,
     fontWeight: '600',
   },
@@ -773,11 +866,14 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: 20,
   },
-  retryBtn: {
+  retryBtnWrap: {
     marginTop: 14,
-    backgroundColor: '#27272A',
-    paddingHorizontal: 20,
-    paddingVertical: 9,
+    borderRadius: 18,
+    overflow: 'hidden',
+  },
+  retryBtn: {
+    paddingHorizontal: 22,
+    paddingVertical: 10,
     borderRadius: 18,
   },
   retryBtnText: {
@@ -833,11 +929,14 @@ const styles = StyleSheet.create({
     color: '#8E8E93',
     marginTop: 4,
   },
+  topResultPlayBtnWrap: {
+    borderRadius: 20,
+    overflow: 'hidden',
+  },
   topResultPlayBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#FFFFFF',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },

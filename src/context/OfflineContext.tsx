@@ -5,7 +5,11 @@ import { Paths, File } from 'expo-file-system';
 import { Track } from './AudioContext';
 import { useAudioSettings } from './AudioSettingsContext';
 import { API_URL, fetchWithTimeout, parseApiError } from '../config/api';
-import { resolveAudioStream } from '../services/youtubeStream';
+import {
+  invalidateStreamCache,
+  resolveAudioStream,
+  resolveDownloadableVideoStream,
+} from '../services/youtubeStream';
 
 const OFFLINE_TRACKS_KEY = '@JerryTunes_offline_tracks';
 const DOWNLOADED_ALBUMS_KEY = '@JerryTunes_downloaded_albums';
@@ -115,9 +119,15 @@ export const OfflineProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const offlineMetadataRef = useRef<{ [id: string]: Track }>({});
   const downloadedAlbumsRef = useRef<DownloadedAlbum[]>([]);
   const downloadQualityRef = useRef(downloadQuality);
+  const lastDownloadErrorRef = useRef<string | null>(null);
   const cancelTokensRef = useRef<{ [albumId: string]: boolean }>({});
   const inFlightPromisesRef = useRef<Map<string, Promise<boolean>>>(new Map());
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
+
+  const recordDownloadError = useCallback((msg: string | null) => {
+    lastDownloadErrorRef.current = msg;
+    setLastDownloadError(msg);
+  }, []);
 
   useEffect(() => {
     downloadQualityRef.current = downloadQuality;
@@ -329,7 +339,7 @@ export const OfflineProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const runDownload = async (): Promise<boolean> => {
         const controller = new AbortController();
         abortControllersRef.current.set(key, controller);
-        setLastDownloadError(null);
+        recordDownloadError(null);
         setActiveDownloads(prev => ({ ...prev, [key]: true }));
         setDownloadProgress(prev => ({ ...prev, [track.id]: 0.02 }));
 
@@ -370,7 +380,7 @@ export const OfflineProvider: React.FC<{ children: React.ReactNode }> = ({ child
             return true;
           } catch (err: any) {
             const msg = err?.message || 'Download failed';
-            setLastDownloadError(msg);
+            recordDownloadError(msg);
             if (!options?.silentError) {
               Alert.alert('Download Failed', `Could not download "${track.title}":\n\n${msg}`);
             }
@@ -390,94 +400,135 @@ export const OfflineProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const finalFile = getTrackFile(track.id, format);
 
         try {
-          let downloadUrl: string | null = null;
-          let downloadHeaders: Record<string, string> | undefined;
+          let lastAttemptError: any = null;
+          let completed = false;
 
-          if (format === 'mp3') {
-            const resolved = await resolveAudioStream(track, {
-              quality: downloadQualityRef.current,
-              forDownload: true,
-              signal: controller.signal,
-            });
-            downloadUrl = resolved.audioUrl;
-            downloadHeaders = resolved.headers;
-          } else {
-            const queryParam = track.id.startsWith('itunes_')
-              ? `query=${encodeURIComponent(`${track.title} ${track.artist}`)}`
-              : `id=${encodeURIComponent(track.id)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist || '')}`;
-
-            const res = await fetchWithTimeout(
-              `${API_URL}/api/resolve-download?${queryParam}&quality=${downloadQualityRef.current}`,
-              { timeout: 22000, signal: controller.signal }
-            );
-
-            if (!res.ok) {
-              throw new Error(await parseApiError(res, 'Failed to resolve download URL'));
+          for (let attempt = 0; attempt < 2 && !completed; attempt++) {
+            const forceRefresh = attempt > 0;
+            if (controller.signal.aborted) {
+              const abortErr = new Error('Download cancelled');
+              abortErr.name = 'AbortError';
+              throw abortErr;
             }
 
-            const data = await res.json();
-            if (format === 'mp4_720') downloadUrl = data.video720Url || data.fallbackVideoUrl;
-            if (format === 'mp4_1080') downloadUrl = data.video1080Url || data.video720Url || data.fallbackVideoUrl;
-            if (data.headers && typeof data.headers === 'object') {
-              downloadHeaders = data.headers;
+            if (forceRefresh) {
+              invalidateStreamCache(track.id);
+              setDownloadProgress(prev => ({ ...prev, [track.id]: 0.04 }));
             }
-          }
 
-          if (!downloadUrl || typeof downloadUrl !== 'string') {
-            throw new Error('Server did not return a valid media download URL.');
-          }
-
-          if (tempFile.exists) {
-            tempFile.delete();
-          }
-
-          await File.downloadFileAsync(downloadUrl, tempFile, {
-            idempotent: true,
-            signal: controller.signal,
-            headers: downloadHeaders,
-            onProgress: ({ bytesWritten, totalBytes }) => {
-              if (totalBytes > 0) {
-                const ratio = Math.max(0.05, Math.min(0.98, bytesWritten / totalBytes));
-                setDownloadProgress(prev => ({ ...prev, [track.id]: ratio }));
-              } else if (bytesWritten > 0) {
-                setDownloadProgress(prev => ({ ...prev, [track.id]: 0.5 }));
-              }
-            },
-          });
-
-          if (!tempFile.exists || (tempFile.size ?? 0) <= MIN_VALID_MEDIA_BYTES) {
-            throw new Error('Downloaded file is empty or incomplete.');
-          }
-
-          // Guard against accidental HTML/JSON error pages saved as media
-          if ((tempFile.size ?? 0) < 32768) {
             try {
-              const snippet = (await tempFile.text()).trimStart().slice(0, 32).toLowerCase();
-              if (snippet.startsWith('<!doctype') || snippet.startsWith('<html') || snippet.startsWith('{"error"')) {
-                throw new Error('Server returned an error page instead of audio.');
+              let downloadUrl: string | null = null;
+              let downloadHeaders: Record<string, string> | undefined;
+              let resolvedVideoId = track.id;
+
+              if (format === 'mp3') {
+                const resolved = await resolveAudioStream(track, {
+                  quality: downloadQualityRef.current,
+                  forDownload: true,
+                  forceRefresh,
+                  signal: controller.signal,
+                });
+                resolvedVideoId = resolved.videoId;
+                downloadUrl = resolved.audioUrl;
+                downloadHeaders = resolved.headers;
+              } else {
+                const resolvedVideo = await resolveDownloadableVideoStream(track, format, {
+                  forceRefresh,
+                  signal: controller.signal,
+                });
+                resolvedVideoId = resolvedVideo.videoId;
+                downloadUrl = resolvedVideo.videoUrl;
+                downloadHeaders = resolvedVideo.headers;
               }
-            } catch (textErr: any) {
-              if (textErr?.message?.includes('Server returned')) throw textErr;
+
+              if (!downloadUrl || typeof downloadUrl !== 'string') {
+                throw new Error('Could not resolve a valid media download URL.');
+              }
+
+              if (tempFile.exists) {
+                tempFile.delete();
+              }
+
+              let expectedTotalBytes = 0;
+              await File.downloadFileAsync(downloadUrl, tempFile, {
+                idempotent: true,
+                signal: controller.signal,
+                headers: downloadHeaders,
+                onProgress: ({ bytesWritten, totalBytes }) => {
+                  if (totalBytes > 0) {
+                    expectedTotalBytes = totalBytes;
+                    const ratio = Math.max(0.05, Math.min(0.98, bytesWritten / totalBytes));
+                    setDownloadProgress(prev => ({ ...prev, [track.id]: ratio }));
+                  } else if (bytesWritten > 0) {
+                    setDownloadProgress(prev => ({ ...prev, [track.id]: 0.5 }));
+                  }
+                },
+              });
+
+              const writtenSize = tempFile.size ?? 0;
+              if (!tempFile.exists || writtenSize <= MIN_VALID_MEDIA_BYTES) {
+                throw new Error('Downloaded file is empty or incomplete.');
+              }
+              if (expectedTotalBytes > 0 && writtenSize < expectedTotalBytes * 0.96) {
+                throw new Error(
+                  `Downloaded file is truncated (${writtenSize} of ${expectedTotalBytes} bytes).`
+                );
+              }
+
+              // Guard against accidental HTML, JSON error pages, or HLS m3u8 playlists saved as binary media
+              if (writtenSize < 65536) {
+                try {
+                  const snippet = (await tempFile.text()).trimStart().slice(0, 64).toLowerCase();
+                  if (
+                    snippet.startsWith('<!doctype') ||
+                    snippet.startsWith('<html') ||
+                    snippet.startsWith('{"error"') ||
+                    snippet.startsWith('#extm3u')
+                  ) {
+                    throw new Error('Server returned non-media text instead of an audio/video file.');
+                  }
+                } catch (textErr: any) {
+                  if (textErr?.message?.includes('non-media text')) throw textErr;
+                }
+              }
+
+              if (finalFile.exists) {
+                finalFile.delete();
+              }
+              await tempFile.move(finalFile);
+
+              if (!finalFile.exists || (finalFile.size ?? 0) <= MIN_VALID_MEDIA_BYTES) {
+                throw new Error('Failed to verify saved media file on device storage.');
+              }
+
+              const nextTracks = [
+                ...offlineTracksRef.current.filter(t => !(t.id === track.id && t.format === format)),
+                { id: track.id, format },
+              ];
+              await persistOfflineTracks(nextTracks);
+              await saveMetadata({ ...track, artworkUrl: track.artworkUrl });
+
+              setDownloadProgress(prev => ({ ...prev, [track.id]: 1.0 }));
+              completed = true;
+            } catch (attemptErr: any) {
+              lastAttemptError = attemptErr;
+              if (attemptErr?.name === 'AbortError' || controller.signal.aborted) {
+                throw attemptErr;
+              }
+              try {
+                if (tempFile.exists) tempFile.delete();
+              } catch {
+                // Ignore temp cleanup
+              }
+              if (attempt === 0) {
+                invalidateStreamCache(track.id);
+              }
             }
           }
 
-          if (finalFile.exists) {
-            finalFile.delete();
+          if (!completed) {
+            throw lastAttemptError || new Error('Download failed after retry.');
           }
-          await tempFile.move(finalFile);
-
-          if (!finalFile.exists || (finalFile.size ?? 0) <= MIN_VALID_MEDIA_BYTES) {
-            throw new Error('Failed to verify saved audio file on device storage.');
-          }
-
-          const nextTracks = [
-            ...offlineTracksRef.current.filter(t => !(t.id === track.id && t.format === format)),
-            { id: track.id, format },
-          ];
-          await persistOfflineTracks(nextTracks);
-          await saveMetadata(track);
-
-          setDownloadProgress(prev => ({ ...prev, [track.id]: 1.0 }));
           return true;
         } catch (e: any) {
           // Clean up any partial file so it is never treated as a valid download
@@ -491,7 +542,7 @@ export const OfflineProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (!isAborted) {
             const msg = e?.message || 'Download failed.';
             console.error(`Failed to download track "${track.title}":`, e);
-            setLastDownloadError(msg);
+            recordDownloadError(msg);
             if (!options?.silentError) {
               Alert.alert('Download Failed', `Could not download "${track.title}".\n\n${msg}`);
             }
@@ -518,7 +569,7 @@ export const OfflineProvider: React.FC<{ children: React.ReactNode }> = ({ child
       inFlightPromisesRef.current.set(key, promise);
       return promise;
     },
-    [persistOfflineTracks, saveMetadata]
+    [persistOfflineTracks, recordDownloadError, saveMetadata]
   );
 
   const deleteTrack = useCallback(
@@ -651,10 +702,11 @@ export const OfflineProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const cleanedList = downloadedAlbumsRef.current.filter(a => a.id !== albumId);
         await persistAlbums(cleanedList);
         if (!cancelTokensRef.current[albumId]) {
+          const errDetail = lastDownloadErrorRef.current;
           Alert.alert(
             'Album Download Failed',
             `Could not download tracks for "${album.title}".${
-              lastDownloadError ? `\n\n${lastDownloadError}` : ' Check your server connection and try again.'
+              errDetail ? `\n\n${errDetail}` : ' Check your internet connection and try again.'
             }`
           );
         }
@@ -691,7 +743,7 @@ export const OfflineProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
       }, 1500);
     },
-    [downloadTrack, isDownloaded, lastDownloadError, persistAlbums]
+    [downloadTrack, isDownloaded, persistAlbums]
   );
 
   const cancelAlbumDownload = useCallback(

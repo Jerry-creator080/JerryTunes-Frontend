@@ -1,4 +1,5 @@
 import React from 'react';
+import { View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -57,7 +58,7 @@ const LibraryStack = () => (
 
 export const MainNavigator = () => {
   const insets = useSafeAreaInsets();
-  const { getGlassStyle, isDark } = useTheme();
+  const { getGlassStyle, isDark, colors, palette } = useTheme();
   const glass = getGlassStyle('bar');
 
   return (
@@ -76,10 +77,27 @@ export const MainNavigator = () => {
             iconName = focused ? 'search' : 'search-outline';
           }
 
-          return <Ionicons name={iconName} size={22} color={color} />;
+          return (
+            <View
+              style={{
+                width: 48,
+                height: 28,
+                borderRadius: 14,
+                backgroundColor: focused ? colors.primarySurface : 'transparent',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Ionicons name={iconName} size={21} color={color} />
+            </View>
+          );
         },
-        tabBarActiveTintColor: isDark ? '#FFFFFF' : '#000000',
-        tabBarInactiveTintColor: isDark ? '#71717A' : '#8E8E93',
+        tabBarIconStyle: {
+          width: 56,
+          height: 30,
+        },
+        tabBarActiveTintColor: isDark ? palette.brandSoftLavender : palette.brandRoyalPurple,
+        tabBarInactiveTintColor: colors.textMuted,
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: '600',
@@ -89,7 +107,7 @@ export const MainNavigator = () => {
           backgroundColor: glass.backgroundColor,
           borderTopColor: glass.borderColor,
           borderTopWidth: glass.borderWidth,
-          height: 52 + (insets.bottom > 0 ? insets.bottom : 6),
+          height: 58 + (insets.bottom > 0 ? insets.bottom : 6),
           paddingTop: 6,
           paddingBottom: insets.bottom > 0 ? insets.bottom : 6,
           position: 'absolute',

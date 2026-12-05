@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer, DefaultTheme, DarkTheme, useNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -45,11 +46,18 @@ const AppContent = () => {
   };
 
   if (!isReady) {
-    return <SplashScreen />;
+    return (
+      <>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <SplashScreen />
+      </>
+    );
   }
 
   return (
-    <NavigationContainer
+    <>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <NavigationContainer
       ref={navigationRef}
       theme={MyTheme}
       onStateChange={() => {
@@ -81,6 +89,7 @@ const AppContent = () => {
         )}
       </View>
     </NavigationContainer>
+    </>
   );
 };
 
