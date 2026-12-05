@@ -9,7 +9,8 @@ import {
   Image,
   ActivityIndicator,
   Dimensions,
-  Share
+  Share,
+  Alert
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,7 +19,7 @@ import { useAudio, Track } from '../context/AudioContext';
 import { useOffline } from '../context/OfflineContext';
 import { Artwork } from '../components/Artwork';
 import { TrackOptionsSheet } from '../components/TrackOptionsSheet';
-import { API_URL } from '../config/api';
+import { API_URL, fetchWithTimeout } from '../config/api';
 
 const { width } = Dimensions.get('window');
 const ARTIST_HERO_HEIGHT = 260;
@@ -28,7 +29,7 @@ export const ArtistScreen = ({ route, navigation }: any) => {
   const { artistName } = route.params || {};
   const insets = useSafeAreaInsets();
   const { playTrack, currentTrack } = useAudio();
-  const { isDownloaded, downloadTrack } = useOffline();
+  const { isDownloaded, isDownloading, downloadTrack, deleteTrack } = useOffline();
 
   const [artistProfile, setArtistProfile] = useState<any>({ name: artistName, artworkUrl: '' });
   const [popularSongs, setPopularSongs] = useState<Track[]>([]);
@@ -79,7 +80,7 @@ export const ArtistScreen = ({ route, navigation }: any) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${API_URL}/api/artist?name=${encodeURIComponent(artistName)}`);
+      const res = await fetchWithTimeout(`${API_URL}/api/artist?name=${encodeURIComponent(artistName)}`, { timeout: 10000 });
       if (res.ok) {
         const data = await res.json();
         if (data.artist) setArtistProfile(data.artist);
@@ -118,7 +119,7 @@ export const ArtistScreen = ({ route, navigation }: any) => {
         </TouchableOpacity>
         <Text style={styles.navTitle} numberOfLines={1}>{artistProfile.name || artistName}</Text>
         <TouchableOpacity
-          onPress={() => Share.share({ message: `Check out ${artistName} on JerryTunes!` })}
+          onPress={() => Share.share({ message: `Check out ${artistName} on JerryTunes!` }).catch(() => {})}
           style={styles.navShareBtn}
         >
           <Ionicons name="share-outline" size={22} color="#FFFFFF" />
@@ -214,6 +215,7 @@ export const ArtistScreen = ({ route, navigation }: any) => {
               {popularSongs.slice(0, 5).map((track, idx) => {
                 const isPlaying = currentTrack?.id === track.id;
                 const downloaded = isDownloaded(track.id, 'mp3');
+                const downloading = isDownloading(track.id, 'mp3');
 
                 return (
                   <TouchableOpacity
@@ -239,14 +241,26 @@ export const ArtistScreen = ({ route, navigation }: any) => {
                     <TouchableOpacity
                       style={styles.iconBtn}
                       onPress={() => {
-                        if (!downloaded) downloadTrack(track, 'mp3');
+                        if (downloading) return;
+                        if (downloaded) {
+                          Alert.alert('Remove Download', `Remove "${track.title}" from offline storage?`, [
+                            { text: 'Cancel', style: 'cancel' },
+                            { text: 'Remove', style: 'destructive', onPress: () => deleteTrack(track.id, 'mp3') },
+                          ]);
+                        } else {
+                          downloadTrack(track, 'mp3');
+                        }
                       }}
                     >
-                      <Ionicons
-                        name={downloaded ? 'checkmark-circle' : 'arrow-down-circle-outline'}
-                        size={20}
-                        color={downloaded ? '#34C759' : '#71717A'}
-                      />
+                      {downloading ? (
+                        <ActivityIndicator size="small" color="#0A84FF" />
+                      ) : (
+                        <Ionicons
+                          name={downloaded ? 'checkmark-circle' : 'arrow-down-circle-outline'}
+                          size={20}
+                          color={downloaded ? '#34C759' : '#71717A'}
+                        />
+                      )}
                     </TouchableOpacity>
 
                     <TouchableOpacity

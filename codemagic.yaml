@@ -59,6 +59,69 @@ workflows:
     artifacts:
       - android/app/build/outputs/apk/release/*.apk
 
+  android-test-apk:
+    name: Android Isolated Test APK Build
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      groups:
+        - keystore_credentials
+      node: 22
+      java: 17
+      vars:
+        PACKAGE_NAME: "com.jerrytunes.app.test"
+        JERRYTUNES_TEST_BUILD: "1"
+        CM_KEYSTORE_PATH: "/tmp/jerrytunes-release.keystore"
+    scripts:
+      - name: Install dependencies
+        script: |
+          npm ci --legacy-peer-deps
+
+      - name: TypeScript check
+        script: |
+          npm run typecheck
+
+      - name: Decode and verify Android release keystore
+        script: |
+          set -e
+          for var in CM_KEYSTORE CM_KEYSTORE_PASSWORD CM_KEY_ALIAS CM_KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              echo "ERROR: Missing required Codemagic secret environment variable: $var"
+              echo "Add it to the 'keystore_credentials' environment variable group in Codemagic."
+              exit 1
+            fi
+          done
+          printf '%s' "$CM_KEYSTORE" | tr -d '\r\n ' | base64 --decode > "$CM_KEYSTORE_PATH"
+          test -s "$CM_KEYSTORE_PATH"
+          keytool -list -keystore "$CM_KEYSTORE_PATH" -storepass "$CM_KEYSTORE_PASSWORD" -alias "$CM_KEY_ALIAS" > /dev/null
+
+      - name: Generate Android native project (Expo Prebuild - Isolated Test)
+        script: |
+          npx expo prebuild --platform android --clean
+
+      - name: Set up local.properties
+        script: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/android/local.properties"
+
+      - name: Build Signed Isolated Test APK
+        script: |
+          cd android
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Verify and rename Isolated Test APK artifact
+        script: |
+          SRC_APK="$CM_BUILD_DIR/android/app/build/outputs/apk/release/app-release.apk"
+          TEST_APK="$CM_BUILD_DIR/android/app/build/outputs/apk/release/jerrytunes-test-release.apk"
+          if [ ! -f "$SRC_APK" ]; then
+            echo "Expected release APK not found at $SRC_APK"
+            exit 1
+          fi
+          cp "$SRC_APK" "$TEST_APK"
+          ls -lh "$TEST_APK"
+
+    artifacts:
+      - android/app/build/outputs/apk/release/jerrytunes-test-release.apk
+
   android-aab:
     name: Android Play Store AAB Build
     max_build_duration: 60

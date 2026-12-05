@@ -6,9 +6,11 @@ import {
   TouchableOpacity, 
   ActivityIndicator, 
   Dimensions, 
-  Animated, 
-  ScrollView 
+  ScrollView,
+  Share,
+  Alert
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useAudio } from '../context/AudioContext';
 import { useOffline } from '../context/OfflineContext';
@@ -16,7 +18,9 @@ import { useLibrary } from '../context/LibraryContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import Slider from '@react-native-community/slider';
-import { API_URL, fetchWithTimeout } from '../config/api';
+import { resolveVideoStream } from '../services/youtubeStream';
+
+const FOLLOWED_ARTISTS_KEY = '@JerryTunes_followed_artists';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const VIDEO_HEIGHT = (SCREEN_WIDTH * 9) / 16;
@@ -24,18 +28,23 @@ const VIDEO_HEIGHT = (SCREEN_WIDTH * 9) / 16;
 export const VideoScreen = ({ route, navigation }: any) => {
   const { track } = route.params;
   const { pause: pauseAudio } = useAudio();
-  const { downloadTrack, isDownloaded } = useOffline();
+  const { downloadTrack, deleteTrack, isDownloaded, isDownloading, getLocalUri } = useOffline();
   const { isFavorite, toggleFavorite } = useLibrary();
   const insets = useSafeAreaInsets();
 
-  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoSource, setVideoSource] = useState<{ uri: string; headers?: Record<string, string> } | string | null>(null);
   const [loadingStream, setLoadingStream] = useState(true);
   const [streamError, setStreamError] = useState<string | null>(null);
+  const [isSubscribed, setIsSubscribed] = useState(false);
 
   // UI state
   const [showsControls, setShowsControls] = useState(true);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubValue, setScrubValue] = useState(0);
+  const [isVideoPlaying, setIsVideoPlaying] = useState(false);
+  const [isVideoMuted, setIsVideoMuted] = useState(false);
+  const [videoTimeSec, setVideoTimeSec] = useState(0);
+  const [videoDurationSec, setVideoDurationSec] = useState(0);
   const [is2xBoosting, setIs2xBoosting] = useState(false);
   const [skipBadge, setSkipBadge] = useState<{ side: 'left' | 'right'; seconds: number } | null>(null);
 
@@ -45,33 +54,67 @@ export const VideoScreen = ({ route, navigation }: any) => {
   const skipBadgeTimeoutRef = useRef<any>(null);
   const holdTimerRef = useRef<any>(null);
 
-  // Pause background audio when video opens
+  // Pause background audio and load subscription state when video opens
   useEffect(() => {
     pauseAudio();
-  }, []);
+    if (track?.artist) {
+      AsyncStorage.getItem(FOLLOWED_ARTISTS_KEY)
+        .then(stored => {
+          if (stored) {
+            const list = JSON.parse(stored) as string[];
+            setIsSubscribed(list.includes(track.artist));
+          }
+        })
+        .catch(() => {});
+    }
+  }, [pauseAudio, track?.artist]);
 
-  // Fetch direct video stream
+  const handleToggleSubscribe = async () => {
+    if (!track?.artist) return;
+    try {
+      const stored = await AsyncStorage.getItem(FOLLOWED_ARTISTS_KEY);
+      let list: string[] = stored ? JSON.parse(stored) : [];
+      if (isSubscribed) {
+        list = list.filter(a => a !== track.artist);
+        setIsSubscribed(false);
+      } else {
+        list.push(track.artist);
+        setIsSubscribed(true);
+      }
+      await AsyncStorage.setItem(FOLLOWED_ARTISTS_KEY, JSON.stringify(list));
+    } catch (e) {
+      // Ignored
+    }
+  };
+
+  // Fetch direct video stream (or play downloaded offline file)
   useEffect(() => {
+    const controller = new AbortController();
     let isCancelled = false;
 
     const resolveStream = async () => {
       setLoadingStream(true);
       setStreamError(null);
-      try {
-        const res = await fetchWithTimeout(`${API_URL}/api/stream?id=${track.id}`, { timeout: 10000 });
-        if (!res.ok) throw new Error('Failed to resolve video stream');
-        const data = await res.json();
-        if (isCancelled) return;
 
-        if (data.videoUrl) {
-          setVideoUrl(data.videoUrl);
-        } else if (data.audioUrl) {
-          setVideoUrl(data.audioUrl);
-        } else {
-          setStreamError('No valid stream format found');
-        }
+      const localVideo = getLocalUri(track.id, 'mp4_1080') || getLocalUri(track.id, 'mp4_720');
+      if (localVideo) {
+        setVideoSource(localVideo);
+        setLoadingStream(false);
+        return;
+      }
+
+      try {
+        const resolved = await resolveVideoStream(track, controller.signal);
+        if (isCancelled) return;
+        setVideoSource(
+          resolved.headers
+            ? { uri: resolved.videoUrl, headers: resolved.headers }
+            : resolved.videoUrl
+        );
       } catch (err: any) {
-        if (!isCancelled) setStreamError(err.message || 'Error loading video');
+        if (!isCancelled && err?.name !== 'AbortError') {
+          setStreamError(err.message || 'Error loading video');
+        }
       } finally {
         if (!isCancelled) setLoadingStream(false);
       }
@@ -81,14 +124,48 @@ export const VideoScreen = ({ route, navigation }: any) => {
 
     return () => {
       isCancelled = true;
+      controller.abort();
     };
-  }, [track.id]);
+  }, [track.id, track.title, track.artist, getLocalUri]);
 
   // expo-video player instance
-  const videoPlayer = useVideoPlayer(videoUrl || '', player => {
+  const videoPlayer = useVideoPlayer(videoSource, player => {
     player.loop = false;
-    player.play();
+    player.timeUpdateEventInterval = 0.5;
+    if (videoSource) {
+      player.play();
+    }
   });
+
+  useEffect(() => {
+    if (!videoPlayer) return;
+    const playSub = videoPlayer.addListener('playingChange', ({ isPlaying }) => {
+      setIsVideoPlaying(isPlaying);
+    });
+    const muteSub = videoPlayer.addListener('mutedChange', ({ muted }) => {
+      setIsVideoMuted(muted);
+    });
+    const timeSub = videoPlayer.addListener('timeUpdate', ({ currentTime }) => {
+      setVideoTimeSec(currentTime);
+      if (videoPlayer.duration > 0) {
+        setVideoDurationSec(videoPlayer.duration);
+      }
+    });
+    const statusSub = videoPlayer.addListener('statusChange', ({ status, error }) => {
+      if (status === 'readyToPlay' && videoPlayer.duration > 0) {
+        setVideoDurationSec(videoPlayer.duration);
+      }
+      if (status === 'error' && error?.message) {
+        setStreamError(error.message);
+      }
+    });
+    return () => {
+      playSub.remove();
+      muteSub.remove();
+      timeSub.remove();
+      statusSub.remove();
+    };
+  }, [videoPlayer]);
 
   // Auto-hide overlay controls after 3 seconds of active playback
   const resetControlsTimer = () => {
@@ -137,8 +214,9 @@ export const VideoScreen = ({ route, navigation }: any) => {
     }, 850);
   };
 
-  // Touch and hold for 2X Speed Boost
+  // Touch and hold for 2X Speed Boost (only when controls overlay is hidden to avoid interfering with buttons/slider)
   const handlePressIn = () => {
+    if (showsControls || !videoSource) return;
     holdTimerRef.current = setTimeout(() => {
       if (videoPlayer) {
         videoPlayer.playbackRate = 2.0;
@@ -148,7 +226,10 @@ export const VideoScreen = ({ route, navigation }: any) => {
   };
 
   const handlePressOut = () => {
-    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
     if (is2xBoosting) {
       if (videoPlayer) videoPlayer.playbackRate = 1.0;
       setIs2xBoosting(false);
@@ -163,13 +244,14 @@ export const VideoScreen = ({ route, navigation }: any) => {
   };
 
   const isFav = isFavorite(track.id);
-  const isDown = isDownloaded(track.id);
+  const isDown = isDownloaded(track.id, 'mp4_720') || isDownloaded(track.id, 'mp4_1080');
+  const isVideoDownloading = isDownloading(track.id, 'mp4_720') || isDownloading(track.id, 'mp4_1080');
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
       {/* 16:9 Video Player Viewport */}
       <View style={styles.videoViewport}>
-        {videoUrl ? (
+        {videoSource ? (
           <VideoView
             player={videoPlayer}
             style={styles.videoView}
@@ -227,12 +309,12 @@ export const VideoScreen = ({ route, navigation }: any) => {
                 <View style={{ flex: 1 }} />
                 <TouchableOpacity 
                   onPress={() => {
-                    if (videoPlayer.muted) videoPlayer.muted = false;
-                    else videoPlayer.muted = true;
+                    videoPlayer.muted = !videoPlayer.muted;
+                    setIsVideoMuted(videoPlayer.muted);
                   }} 
                   style={styles.circleBtn}
                 >
-                  <Ionicons name={videoPlayer.muted ? "volume-mute" : "volume-high"} size={20} color="#FFFFFF" />
+                  <Ionicons name={isVideoMuted ? "volume-mute" : "volume-high"} size={20} color="#FFFFFF" />
                 </TouchableOpacity>
               </View>
 
@@ -251,7 +333,7 @@ export const VideoScreen = ({ route, navigation }: any) => {
                   style={styles.mainPlayBtn}
                 >
                   <Ionicons
-                    name={videoPlayer.playing ? 'pause' : 'play'}
+                    name={isVideoPlaying ? 'pause' : 'play'}
                     size={32}
                     color="#000000"
                   />
@@ -264,18 +346,19 @@ export const VideoScreen = ({ route, navigation }: any) => {
 
               {/* Bottom Scrubber & Time */}
               <View style={styles.bottomScrubberRow}>
-                <Text style={styles.timeText}>{formatTime(isScrubbing ? scrubValue : videoPlayer.currentTime)}</Text>
+                <Text style={styles.timeText}>{formatTime(isScrubbing ? scrubValue : videoTimeSec)}</Text>
                 <Slider
                   style={styles.scrubberSlider}
                   minimumValue={0}
-                  maximumValue={videoPlayer.duration || 1}
-                  value={isScrubbing ? scrubValue : videoPlayer.currentTime}
+                  maximumValue={videoDurationSec > 0 ? videoDurationSec : 1}
+                  value={isScrubbing ? scrubValue : videoTimeSec}
                   onValueChange={val => {
                     setIsScrubbing(true);
                     setScrubValue(val);
                   }}
                   onSlidingComplete={val => {
                     videoPlayer.currentTime = val;
+                    setVideoTimeSec(val);
                     setIsScrubbing(false);
                     resetControlsTimer();
                   }}
@@ -283,7 +366,7 @@ export const VideoScreen = ({ route, navigation }: any) => {
                   maximumTrackTintColor="rgba(255,255,255,0.3)"
                   thumbTintColor="#FF0000"
                 />
-                <Text style={styles.timeText}>{formatTime(videoPlayer.duration)}</Text>
+                <Text style={styles.timeText}>{formatTime(videoDurationSec)}</Text>
               </View>
             </View>
           )}
@@ -311,13 +394,44 @@ export const VideoScreen = ({ route, navigation }: any) => {
 
           <TouchableOpacity 
             style={[styles.pill, isDown && styles.pillActive]} 
-            onPress={() => downloadTrack(track, 'mp4_720')}
+            onPress={() => {
+              if (isVideoDownloading) return;
+              if (isDown) {
+                Alert.alert('Remove Video', `Remove downloaded video for "${track.title}"?`, [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Remove',
+                    style: 'destructive',
+                    onPress: () => {
+                      deleteTrack(track.id, 'mp4_720');
+                      deleteTrack(track.id, 'mp4_1080');
+                    },
+                  },
+                ]);
+              } else {
+                downloadTrack(track, 'mp4_720');
+              }
+            }}
           >
-            <Ionicons name={isDown ? "checkmark-circle" : "arrow-down-circle-outline"} size={18} color="#FFFFFF" />
-            <Text style={styles.pillText}>{isDown ? 'Downloaded' : 'Download'}</Text>
+            {isVideoDownloading ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Ionicons name={isDown ? "checkmark-circle" : "arrow-down-circle-outline"} size={18} color={isDown ? "#34C759" : "#FFFFFF"} />
+            )}
+            <Text style={styles.pillText}>
+              {isVideoDownloading ? 'Downloading...' : isDown ? 'Downloaded' : 'Download'}
+            </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.pill} onPress={() => {}}>
+          <TouchableOpacity
+            style={styles.pill}
+            onPress={() =>
+              Share.share({
+                message: `Watch "${track.title}" by ${track.artist} on JerryTunes!`,
+                title: track.title,
+              }).catch(() => {})
+            }
+          >
             <Ionicons name="share-outline" size={18} color="#FFFFFF" />
             <Text style={styles.pillText}>Share</Text>
           </TouchableOpacity>
@@ -332,8 +446,13 @@ export const VideoScreen = ({ route, navigation }: any) => {
             <Text style={styles.channelName} numberOfLines={1}>{track.artist || 'Creator Channel'}</Text>
             <Text style={styles.channelSubs}>Official Artist • YouTube</Text>
           </View>
-          <TouchableOpacity style={styles.subscribeBtn}>
-            <Text style={styles.subscribeText}>Subscribed</Text>
+          <TouchableOpacity
+            style={[styles.subscribeBtn, isSubscribed && { backgroundColor: 'rgba(52, 199, 89, 0.2)', borderWidth: 1, borderColor: '#34C759' }]}
+            onPress={handleToggleSubscribe}
+          >
+            <Text style={[styles.subscribeText, isSubscribed && { color: '#34C759' }]}>
+              {isSubscribed ? 'Subscribed' : 'Subscribe'}
+            </Text>
           </TouchableOpacity>
         </View>
       </ScrollView>

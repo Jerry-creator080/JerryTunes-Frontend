@@ -16,7 +16,8 @@ import { useAudio, Track } from '../context/AudioContext';
 import { useOffline } from '../context/OfflineContext';
 import { Artwork } from '../components/Artwork';
 import { TrackOptionsSheet } from '../components/TrackOptionsSheet';
-import { API_URL } from '../config/api';
+import { ActionSheet } from '../components/ActionSheet';
+import { API_URL, fetchWithTimeout } from '../config/api';
 
 const { width } = Dimensions.get('window');
 const ARTWORK_SIZE = Math.min(width * 0.58, 240);
@@ -26,11 +27,14 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
   const insets = useSafeAreaInsets();
   const { playTrack, currentTrack } = useAudio();
   const {
+    isOfflineOnly,
     downloadAlbum,
     cancelAlbumDownload,
     removeDownloadedAlbum,
     downloadTrack,
+    deleteTrack,
     isDownloaded,
+    isDownloading,
     getAlbumStatus,
     albumProgress
   } = useOffline();
@@ -40,6 +44,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
   const [loading, setLoading] = useState(!albumData?.tracks);
   const [error, setError] = useState<string | null>(null);
   const [selectedTrack, setSelectedTrack] = useState<any>(null);
+  const [showAlbumMenu, setShowAlbumMenu] = useState(false);
 
   const activeAlbumId = String(album?.id || albumId);
   const currentAlbumProgress = albumProgress[activeAlbumId];
@@ -50,8 +55,22 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
   }, [albumId]);
 
   const fetchAlbumDetails = async () => {
+    if (isOfflineOnly && albumData?.tracks?.length) {
+      setAlbum(albumData);
+      setTracks(albumData.tracks);
+      setLoading(false);
+      return;
+    }
+
     if (!albumId && albumData?.tracks) {
       setTracks(albumData.tracks);
+      setLoading(false);
+      return;
+    }
+
+    if (!albumId && !albumData?.title) {
+      setError('Album details unavailable.');
+      setLoading(false);
       return;
     }
 
@@ -62,7 +81,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
         ? `${API_URL}/api/album?id=${encodeURIComponent(albumId)}`
         : `${API_URL}/api/album?query=${encodeURIComponent(albumData?.title || 'album')}`;
 
-      const res = await fetch(endpoint);
+      const res = await fetchWithTimeout(endpoint, { timeout: 10000 });
       if (res.ok) {
         const data = await res.json();
         setAlbum(data.album);
@@ -265,7 +284,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
           <Ionicons name="chevron-back" size={28} color="#FFFFFF" />
         </TouchableOpacity>
         <Text style={styles.navTitle} numberOfLines={1}>{album?.title || 'Album'}</Text>
-        <TouchableOpacity onPress={handleShareAlbum} style={styles.navShareBtn}>
+        <TouchableOpacity onPress={() => setShowAlbumMenu(true)} style={styles.navShareBtn}>
           <Ionicons name="ellipsis-horizontal" size={22} color="#FFFFFF" />
         </TouchableOpacity>
       </View>
@@ -293,6 +312,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
           renderItem={({ item, index }) => {
             const isPlaying = currentTrack?.id === item.id;
             const downloaded = isDownloaded(item.id, 'mp3');
+            const downloading = isDownloading(item.id, 'mp3');
 
             return (
               <TouchableOpacity
@@ -326,15 +346,27 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
                 <TouchableOpacity
                   style={styles.downloadTrackBtn}
                   onPress={() => {
-                    if (!downloaded) downloadTrack(item, 'mp3');
+                    if (downloading) return;
+                    if (downloaded) {
+                      Alert.alert('Remove Download', `Remove "${item.title}" from offline storage?`, [
+                        { text: 'Cancel', style: 'cancel' },
+                        { text: 'Remove', style: 'destructive', onPress: () => deleteTrack(item.id, 'mp3') },
+                      ]);
+                    } else {
+                      downloadTrack(item, 'mp3');
+                    }
                   }}
                   activeOpacity={0.6}
                 >
-                  <Ionicons
-                    name={downloaded ? 'checkmark-circle' : 'arrow-down-circle-outline'}
-                    size={20}
-                    color={downloaded ? '#34C759' : '#71717A'}
-                  />
+                  {downloading ? (
+                    <ActivityIndicator size="small" color="#0A84FF" />
+                  ) : (
+                    <Ionicons
+                      name={downloaded ? 'checkmark-circle' : 'arrow-down-circle-outline'}
+                      size={20}
+                      color={downloaded ? '#34C759' : '#71717A'}
+                    />
+                  )}
                 </TouchableOpacity>
 
                 {/* Ellipsis / Options Button */}
@@ -354,6 +386,34 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
       <TrackOptionsSheet
         track={selectedTrack}
         onClose={() => setSelectedTrack(null)}
+      />
+
+      <ActionSheet
+        visible={showAlbumMenu}
+        title={album?.title}
+        options={[
+          { label: 'Play Album', onPress: handlePlayAll },
+          { label: 'Shuffle Album', onPress: handleShuffle },
+          {
+            label:
+              albumStatus.status === 'completed'
+                ? 'Remove Downloaded Album'
+                : albumStatus.status === 'downloading'
+                ? 'Cancel Album Download'
+                : 'Download Entire Album',
+            onPress: handleDownloadAlbum,
+          },
+          ...(album?.artist
+            ? [
+                {
+                  label: `Go to Artist: ${album.artist}`,
+                  onPress: () => navigation.navigate('Artist', { artistName: album.artist }),
+                },
+              ]
+            : []),
+          { label: 'Share Album', onPress: handleShareAlbum },
+        ]}
+        onClose={() => setShowAlbumMenu(false)}
       />
     </View>
   );

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   View, 
   FlatList, 
@@ -10,8 +10,8 @@ import {
   Modal,
   TouchableWithoutFeedback,
   TextInput,
-  Dimensions,
-  ActivityIndicator
+  ActivityIndicator,
+  BackHandler
 } from 'react-native';
 import { useAudio } from '../context/AudioContext';
 import { useLibrary } from '../context/LibraryContext';
@@ -31,7 +31,7 @@ export const LibraryScreen = () => {
   const { playTrack, currentTrack } = useAudio();
   const { favorites, playlists, createPlaylist, deletePlaylist } = useLibrary();
   const { offlineTracks, downloadedAlbums, removeDownloadedAlbum, offlineMetadata, isOfflineOnly, setOfflineOnly, isDownloaded } = useOffline();
-  const { history } = useHistory();
+  const { history, clearHistory, getStatsForPeriod } = useHistory();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
 
@@ -43,6 +43,15 @@ export const LibraryScreen = () => {
   const [statsPeriod, setStatsPeriod] = useState<'Week' | 'Month' | 'Year'>('Week');
   const [showNewPlaylistModal, setShowNewPlaylistModal] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
+
+  useEffect(() => {
+    if (currentView === 'main') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setCurrentView('main');
+      return true;
+    });
+    return () => sub.remove();
+  }, [currentView]);
 
   const handleCreatePlaylist = () => {
     setNewPlaylistName('');
@@ -117,53 +126,7 @@ export const LibraryScreen = () => {
     return 0;
   });
 
-  // Dynamic Listening Stats Metrics based on selected period
-  const getStatsMetrics = () => {
-    switch (statsPeriod) {
-      case 'Month':
-        return {
-          listened: '6 hr 45 min',
-          streak: '5 days',
-          avg: 'Average 14 min a day',
-          bars: [
-            { day: 'W1', h: 35 },
-            { day: 'W2', h: 60 },
-            { day: 'W3', h: 85 },
-            { day: 'W4', h: 50 },
-          ]
-        };
-      case 'Year':
-        return {
-          listened: '48 hr 20 min',
-          streak: '14 days',
-          avg: 'Average 22 min a day',
-          bars: [
-            { day: 'Q1', h: 40 },
-            { day: 'Q2', h: 70 },
-            { day: 'Q3', h: 95 },
-            { day: 'Q4', h: 55 },
-          ]
-        };
-      case 'Week':
-      default:
-        return {
-          listened: '1 hr 15 min',
-          streak: '1 day',
-          avg: 'Average 10 min a day',
-          bars: [
-            { day: 'M', h: 10 },
-            { day: 'T', h: 15 },
-            { day: 'W', h: 5 },
-            { day: 'T', h: 25 },
-            { day: 'F', h: 70 },
-            { day: 'S', h: 10 },
-            { day: 'S', h: 40 },
-          ]
-        };
-    }
-  };
-
-  const currentStats = getStatsMetrics();
+  const currentStats = getStatsForPeriod(statsPeriod);
 
   const handlePlayAll = () => {
     if (subViewData.length > 0) {
@@ -193,7 +156,30 @@ export const LibraryScreen = () => {
               <Ionicons name="chevron-back" size={26} color="#FFFFFF" />
             </TouchableOpacity>
             <Text style={styles.subHeaderTitle} numberOfLines={1}>{subViewTitle || 'Listening Stats'}</Text>
-            <View style={{ width: 36 }} />
+            {currentView === 'history' && history.length > 0 ? (
+              <TouchableOpacity
+                style={styles.iconCircleBtn}
+                onPress={() => {
+                  Alert.alert('Clear History', 'Remove all recently played and listening history?', [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Clear', style: 'destructive', onPress: () => clearHistory() },
+                  ]);
+                }}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="trash-outline" size={18} color="#FF453A" />
+              </TouchableOpacity>
+            ) : currentView !== 'stats' && currentView !== 'downloaded_albums' ? (
+              <TouchableOpacity
+                style={styles.iconCircleBtn}
+                onPress={() => setShowSortMenu(true)}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="swap-vertical" size={18} color="#FFFFFF" />
+              </TouchableOpacity>
+            ) : (
+              <View style={{ width: 36 }} />
+            )}
           </View>
 
           {currentView === 'downloaded_albums' ? (
@@ -442,6 +428,7 @@ export const LibraryScreen = () => {
                   artworkUrl={item.artworkUrl} 
                   onPress={() => playTrack(item, { source: 'library', tracks: subViewData })} 
                   onOptionsPress={() => setSelectedTrack(item)}
+                  onArtistPress={item.artist ? () => navigation.navigate('Artist', { artistName: item.artist, channelId: item.channelId }) : undefined}
                 />
               )}
               ListEmptyComponent={
@@ -719,6 +706,8 @@ export const LibraryScreen = () => {
                   value={newPlaylistName}
                   onChangeText={setNewPlaylistName}
                   autoFocus
+                  onSubmitEditing={handleConfirmCreatePlaylist}
+                  returnKeyType="done"
                 />
                 <View style={styles.createModalBtnRow}>
                   <TouchableOpacity 
@@ -1304,13 +1293,11 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   downloadGreenCheck: {
-  width: 18,
-  height: 18,
-  borderRadius: 9,
-  backgroundColor: '#34C759',
-  alignItems: 'center',
-  justifyContent: 'center',
-},
+    width: 22,
+    height: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   albumTrackDuration: {
     color: '#8E8E93',
     fontSize: 11,

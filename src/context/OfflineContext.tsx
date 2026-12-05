@@ -1,8 +1,11 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { Platform } from 'react-native';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { Platform, Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Paths, File } from 'expo-file-system';
 import { Track } from './AudioContext';
+import { useAudioSettings } from './AudioSettingsContext';
+import { API_URL, fetchWithTimeout, parseApiError } from '../config/api';
+import { resolveAudioStream } from '../services/youtubeStream';
 
 const OFFLINE_TRACKS_KEY = '@JerryTunes_offline_tracks';
 const DOWNLOADED_ALBUMS_KEY = '@JerryTunes_downloaded_albums';
@@ -38,447 +41,781 @@ interface OfflineContextType {
   offlineMetadata: { [id: string]: Track };
   downloadedAlbums: DownloadedAlbum[];
   downloadProgress: { [key: string]: number };
+  activeDownloads: { [key: string]: boolean };
   albumProgress: { [albumId: string]: AlbumProgress };
-  downloadTrack: (track: Track, format?: DownloadFormat) => Promise<boolean>;
+  lastDownloadError: string | null;
+  downloadTrack: (
+    track: Track,
+    format?: DownloadFormat,
+    options?: { silentError?: boolean }
+  ) => Promise<boolean>;
+  cancelTrackDownload: (trackId: string, format?: DownloadFormat) => void;
   deleteTrack: (trackId: string, format?: DownloadFormat) => Promise<void>;
   downloadAlbum: (album: any, tracks: Track[]) => Promise<void>;
   cancelAlbumDownload: (albumId: string) => void;
   removeDownloadedAlbum: (albumId: string) => Promise<void>;
   isDownloaded: (trackId: string, format?: DownloadFormat) => boolean;
-  getAlbumStatus: (albumId: string) => { isDownloaded: boolean; status: 'completed' | 'partial' | 'downloading' | 'none'; count: number; total: number };
+  isDownloading: (trackId: string, format?: DownloadFormat) => boolean;
+  getAlbumStatus: (albumId: string) => {
+    isDownloaded: boolean;
+    status: 'completed' | 'partial' | 'downloading' | 'none';
+    count: number;
+    total: number;
+  };
   getLocalUri: (trackId: string, format?: DownloadFormat) => string | null;
 }
 
 const OfflineContext = createContext<OfflineContextType | undefined>(undefined);
 
+const MIN_VALID_MEDIA_BYTES = 1024;
+
+function getTrackFileName(trackId: string, format: DownloadFormat): string {
+  const safeId = String(trackId).replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `track_${safeId}.${format}`;
+}
+
+function getTrackFile(trackId: string, format: DownloadFormat): File {
+  return new File(Paths.document, getTrackFileName(trackId, format));
+}
+
+function getLegacyTrackFile(trackId: string, format: DownloadFormat): File {
+  return new File(Paths.document, `track_${trackId}.${format}`);
+}
+
+function verifyPhysicalMediaFile(trackId: string, format: DownloadFormat): File | null {
+  try {
+    const primary = getTrackFile(trackId, format);
+    if (primary.exists && (primary.size ?? 0) > MIN_VALID_MEDIA_BYTES) {
+      return primary;
+    }
+    const legacy = getLegacyTrackFile(trackId, format);
+    if (legacy.exists && (legacy.size ?? 0) > MIN_VALID_MEDIA_BYTES) {
+      return legacy;
+    }
+  } catch (e) {
+    // Ignore FS errors
+  }
+  return null;
+}
+
 export const OfflineProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { downloadQuality } = useAudioSettings();
+
   const [isOfflineOnly, setIsOfflineOnly] = useState(false);
   const [offlineTracks, setOfflineTracks] = useState<{ id: string; format: DownloadFormat }[]>([]);
   const [offlineMetadata, setOfflineMetadata] = useState<{ [id: string]: Track }>({});
   const [downloadedAlbums, setDownloadedAlbums] = useState<DownloadedAlbum[]>([]);
   const [downloadProgress, setDownloadProgress] = useState<{ [key: string]: number }>({});
+  const [activeDownloads, setActiveDownloads] = useState<{ [key: string]: boolean }>({});
   const [albumProgress, setAlbumProgress] = useState<{ [albumId: string]: AlbumProgress }>({});
+  const [lastDownloadError, setLastDownloadError] = useState<string | null>(null);
 
+  // Refs to eliminate stale closures during sequential/concurrent downloads
+  const offlineTracksRef = useRef<{ id: string; format: DownloadFormat }[]>([]);
+  const offlineMetadataRef = useRef<{ [id: string]: Track }>({});
+  const downloadedAlbumsRef = useRef<DownloadedAlbum[]>([]);
+  const downloadQualityRef = useRef(downloadQuality);
   const cancelTokensRef = useRef<{ [albumId: string]: boolean }>({});
+  const inFlightPromisesRef = useRef<Map<string, Promise<boolean>>>(new Map());
+  const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
+
+  useEffect(() => {
+    downloadQualityRef.current = downloadQuality;
+  }, [downloadQuality]);
 
   useEffect(() => {
     loadOfflineData();
   }, []);
 
+  const persistOfflineTracks = useCallback(
+    async (tracksList: { id: string; format: DownloadFormat }[]) => {
+      offlineTracksRef.current = tracksList;
+      setOfflineTracks(tracksList);
+      await AsyncStorage.setItem(OFFLINE_TRACKS_KEY, JSON.stringify(tracksList));
+    },
+    []
+  );
+
+  const persistMetadata = useCallback(async (metaMap: { [id: string]: Track }) => {
+    offlineMetadataRef.current = metaMap;
+    setOfflineMetadata(metaMap);
+    await AsyncStorage.setItem(OFFLINE_TRACK_METADATA_KEY, JSON.stringify(metaMap));
+  }, []);
+
+  const persistAlbums = useCallback(async (albums: DownloadedAlbum[]) => {
+    downloadedAlbumsRef.current = albums;
+    setDownloadedAlbums(albums);
+    await AsyncStorage.setItem(DOWNLOADED_ALBUMS_KEY, JSON.stringify(albums));
+  }, []);
+
   const loadOfflineData = async () => {
     try {
-      // 0. Load offline only mode preference
       const storedOfflineOnly = await AsyncStorage.getItem(OFFLINE_ONLY_KEY);
       if (storedOfflineOnly !== null) {
         setIsOfflineOnly(storedOfflineOnly === 'true');
       }
 
-      // 1. Load offline tracks & verify physical files
       const storedTracks = await AsyncStorage.getItem(OFFLINE_TRACKS_KEY);
       let verifiedTracks: { id: string; format: DownloadFormat }[] = [];
       if (storedTracks) {
         const parsed = JSON.parse(storedTracks) as { id: string; format: DownloadFormat }[];
+        const seen = new Set<string>();
         for (const track of parsed) {
-          try {
-            const file = new File(Paths.document, `track_${track.id}.${track.format}`);
-            if (file.exists) {
+          const key = `${track.id}:${track.format}`;
+          if (seen.has(key)) continue;
+          if (Platform.OS === 'web') {
+            seen.add(key);
+            verifiedTracks.push(track);
+          } else {
+            const validFile = verifyPhysicalMediaFile(track.id, track.format);
+            if (validFile) {
+              seen.add(key);
               verifiedTracks.push(track);
             }
-          } catch (e) {
-            // Keep track if check fails
-            verifiedTracks.push(track);
           }
         }
+        offlineTracksRef.current = verifiedTracks;
         setOfflineTracks(verifiedTracks);
         if (verifiedTracks.length !== parsed.length) {
           await AsyncStorage.setItem(OFFLINE_TRACKS_KEY, JSON.stringify(verifiedTracks));
         }
       }
 
-      // 2. Load cached offline track metadata
       const storedMeta = await AsyncStorage.getItem(OFFLINE_TRACK_METADATA_KEY);
       if (storedMeta) {
-        setOfflineMetadata(JSON.parse(storedMeta));
+        const parsedMeta = JSON.parse(storedMeta) as { [id: string]: Track };
+        offlineMetadataRef.current = parsedMeta;
+        setOfflineMetadata(parsedMeta);
       }
 
-      // 3. Load downloaded albums & reconcile statuses
       const storedAlbums = await AsyncStorage.getItem(DOWNLOADED_ALBUMS_KEY);
       if (storedAlbums) {
         const parsedAlbums = JSON.parse(storedAlbums) as DownloadedAlbum[];
-        const verifiedAlbums = parsedAlbums.map(album => {
-          // Reconcile: count how many album tracks actually exist in verifiedTracks
-          const validTrackIds = album.tracks
-            .filter(t => verifiedTracks.some(ot => ot.id === t.id))
-            .map(t => t.id);
+        const verifiedAlbums = parsedAlbums
+          .map(album => {
+            const validTrackIds = (album.tracks || [])
+              .filter(t => verifiedTracks.some(ot => ot.id === t.id && ot.format === 'mp3'))
+              .map(t => t.id);
 
-          let status: 'downloading' | 'completed' | 'partial' = album.status;
-          if (validTrackIds.length === 0) {
-            status = 'partial';
-          } else if (validTrackIds.length >= album.totalTracks) {
-            status = 'completed';
-          } else {
-            status = 'partial';
-          }
+            const status: 'completed' | 'partial' =
+              album.totalTracks > 0 && validTrackIds.length >= album.totalTracks
+                ? 'completed'
+                : 'partial';
 
-          return {
-            ...album,
-            downloadedTrackIds: validTrackIds,
-            status: album.status === 'downloading' ? 'partial' : status,
-          };
-        });
+            return {
+              ...album,
+              downloadedTrackIds: validTrackIds,
+              status,
+            };
+          })
+          .filter(a => a.downloadedTrackIds.length > 0);
 
-        // Filter out albums where 0 tracks remain
-        const activeAlbums = verifiedAlbums.filter(a => a.downloadedTrackIds.length > 0);
-        setDownloadedAlbums(activeAlbums);
-        await AsyncStorage.setItem(DOWNLOADED_ALBUMS_KEY, JSON.stringify(activeAlbums));
+        downloadedAlbumsRef.current = verifiedAlbums;
+        setDownloadedAlbums(verifiedAlbums);
+        await AsyncStorage.setItem(DOWNLOADED_ALBUMS_KEY, JSON.stringify(verifiedAlbums));
       }
     } catch (e) {
       console.error('Failed to load offline tracks data', e);
     }
   };
 
-  const setOfflineOnly = async (enabled: boolean) => {
+  const setOfflineOnly = useCallback(async (enabled: boolean) => {
     setIsOfflineOnly(enabled);
     try {
       await AsyncStorage.setItem(OFFLINE_ONLY_KEY, String(enabled));
     } catch (e) {
       // Ignored
     }
-  };
+  }, []);
 
-  const toggleOfflineOnly = async () => {
-    const nextVal = !isOfflineOnly;
-    setIsOfflineOnly(nextVal);
-    try {
-      await AsyncStorage.setItem(OFFLINE_ONLY_KEY, String(nextVal));
-    } catch (e) {
-      // Ignored
-    }
-  };
-
-  const getLocalUri = (trackId: string, format: DownloadFormat = 'mp3') => {
-    const isSaved = offlineTracks.find(t => t.id === trackId && t.format === format);
-    if (!isSaved) return null;
-    return `${Paths.document.uri}track_${trackId}.${format}`;
-  };
-
-  const isDownloaded = (trackId: string, format?: DownloadFormat) => {
-    if (format) {
-      return offlineTracks.some(t => t.id === trackId && t.format === format);
-    }
-    return offlineTracks.some(t => t.id === trackId);
-  };
-
-  const saveMetadata = async (track: Track) => {
-    try {
-      const updated = { ...offlineMetadata, [track.id]: track };
-      setOfflineMetadata(updated);
-      await AsyncStorage.setItem(OFFLINE_TRACK_METADATA_KEY, JSON.stringify(updated));
-    } catch (e) {
-      // Ignored
-    }
-  };
-
-  const downloadTrack = async (track: Track, format: DownloadFormat = 'mp3'): Promise<boolean> => {
-    if (isDownloaded(track.id, format)) {
-      return true;
-    }
-
-    if (Platform.OS === 'web') {
-      const { API_URL } = require('../config/api');
-      const url = `${API_URL}/api/download?id=${track.id}&format=${format}&title=${encodeURIComponent(track.title)}`;
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${track.title}.${format.includes('mp4') ? 'mp4' : 'mp3'}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-
-      const newOfflineTracks = [...offlineTracks, { id: track.id, format }];
-      setOfflineTracks(newOfflineTracks);
-      await AsyncStorage.setItem(OFFLINE_TRACKS_KEY, JSON.stringify(newOfflineTracks));
-      await saveMetadata(track);
-      return true;
-    }
-
-    setDownloadProgress(prev => ({ ...prev, [track.id]: 0.1 }));
-
-    try {
-      const { API_URL } = require('../config/api');
-      // Supports querying by YouTube ID or track query
-      const queryParam = track.id.startsWith('itunes_')
-        ? `query=${encodeURIComponent(`${track.title} ${track.artist}`)}`
-        : `id=${encodeURIComponent(track.id)}`;
-
-      const res = await fetch(`${API_URL}/api/resolve-download?${queryParam}&quality=ultra`);
-      let downloadUrl = null;
-
-      if (res.ok) {
-        const data = await res.json();
-        if (format === 'mp3') downloadUrl = data.audioUrl;
-        if (format === 'mp4_720') downloadUrl = data.video720Url || data.fallbackVideoUrl;
-        if (format === 'mp4_1080') downloadUrl = data.video1080Url || data.video720Url || data.fallbackVideoUrl;
-      }
-
-      if (!downloadUrl) {
-        throw new Error('Could not resolve valid download URL');
-      }
-
-      const destination = new File(Paths.document, `track_${track.id}.${format}`);
-      setDownloadProgress(prev => ({ ...prev, [track.id]: 0.5 }));
-
-      await File.downloadFileAsync(downloadUrl, destination);
-
-      const newOfflineTracks = [
-        ...offlineTracks.filter(t => t.id !== track.id || t.format !== format),
-        { id: track.id, format }
-      ];
-      setOfflineTracks(newOfflineTracks);
-      await AsyncStorage.setItem(OFFLINE_TRACKS_KEY, JSON.stringify(newOfflineTracks));
-      await saveMetadata(track);
-
-      setDownloadProgress(prev => ({ ...prev, [track.id]: 1.0 }));
-      return true;
-    } catch (e) {
-      console.error(`Failed to download track "${track.title}":`, e);
-      setDownloadProgress(prev => {
-        const next = { ...prev };
-        delete next[track.id];
-        return next;
-      });
-      return false;
-    }
-  };
-
-  const deleteTrack = async (trackId: string, format: DownloadFormat = 'mp3') => {
-    try {
-      const file = new File(Paths.document, `track_${trackId}.${format}`);
-      if (file.exists) {
-        file.delete();
-      }
-
-      const updated = offlineTracks.filter(t => !(t.id === trackId && t.format === format));
-      setOfflineTracks(updated);
-      await AsyncStorage.setItem(OFFLINE_TRACKS_KEY, JSON.stringify(updated));
-
-      // Reconcile albums
-      const updatedAlbums = downloadedAlbums.map(album => {
-        if (album.downloadedTrackIds.includes(trackId)) {
-          const newIds = album.downloadedTrackIds.filter(id => id !== trackId);
-          return {
-            ...album,
-            downloadedTrackIds: newIds,
-            status: (newIds.length >= album.totalTracks ? 'completed' : 'partial') as 'completed' | 'partial',
-          };
-        }
-        return album;
-      }).filter(a => a.downloadedTrackIds.length > 0);
-
-      setDownloadedAlbums(updatedAlbums);
-      await AsyncStorage.setItem(DOWNLOADED_ALBUMS_KEY, JSON.stringify(updatedAlbums));
-    } catch (e) {
-      console.error('Error deleting offline track', e);
-    }
-  };
-
-  // One-Click Complete Album Download Manager
-  const downloadAlbum = async (album: any, tracks: Track[]) => {
-    const albumId = String(album.id);
-    cancelTokensRef.current[albumId] = false;
-
-    const total = tracks.length;
-    let completedCount = tracks.filter(t => isDownloaded(t.id, 'mp3')).length;
-
-    // Initialize progress state
-    setAlbumProgress(prev => ({
-      ...prev,
-      [albumId]: {
-        current: completedCount,
-        total,
-        percent: total > 0 ? Math.round((completedCount / total) * 100) : 0,
-        currentTrackTitle: 'Preparing download...'
-      }
-    }));
-
-    // Register album as downloading in state & AsyncStorage
-    const existingIndex = downloadedAlbums.findIndex(a => a.id === albumId);
-    const initialAlbumRecord: DownloadedAlbum = {
-      id: albumId,
-      title: album.title,
-      artist: album.artist,
-      artworkUrl: album.artworkUrl,
-      releaseYear: album.releaseYear || '',
-      totalTracks: total,
-      downloadedTrackIds: tracks.filter(t => isDownloaded(t.id, 'mp3')).map(t => t.id),
-      tracks: tracks,
-      status: 'downloading'
-    };
-
-    let updatedAlbumsList = existingIndex >= 0
-      ? downloadedAlbums.map((a, i) => i === existingIndex ? initialAlbumRecord : a)
-      : [...downloadedAlbums, initialAlbumRecord];
-
-    setDownloadedAlbums(updatedAlbumsList);
-    await AsyncStorage.setItem(DOWNLOADED_ALBUMS_KEY, JSON.stringify(updatedAlbumsList));
-
-    const successfullyDownloadedIds: string[] = [...initialAlbumRecord.downloadedTrackIds];
-
-    // Download tracks sequentially to preserve bandwidth and provide smooth progress
-    for (let i = 0; i < tracks.length; i++) {
-      if (cancelTokensRef.current[albumId]) {
-        console.log(`Album download cancelled for "${album.title}"`);
-        break;
-      }
-
-      const track = tracks[i];
-
-      // Skip already downloaded tracks
-      if (isDownloaded(track.id, 'mp3')) {
-        if (!successfullyDownloadedIds.includes(track.id)) {
-          successfullyDownloadedIds.push(track.id);
-        }
-        continue;
-      }
-
-      setAlbumProgress(prev => ({
-        ...prev,
-        [albumId]: {
-          current: successfullyDownloadedIds.length,
-          total,
-          percent: Math.round((successfullyDownloadedIds.length / total) * 100),
-          currentTrackTitle: track.title
-        }
-      }));
-
-      const success = await downloadTrack(track, 'mp3');
-      if (success) {
-        successfullyDownloadedIds.push(track.id);
-      }
-
-      // Update progress after each track
-      setAlbumProgress(prev => ({
-        ...prev,
-        [albumId]: {
-          current: successfullyDownloadedIds.length,
-          total,
-          percent: Math.round((successfullyDownloadedIds.length / total) * 100),
-          currentTrackTitle: track.title
-        }
-      }));
-    }
-
-    // Determine final status
-    const finalStatus: 'completed' | 'partial' =
-      successfullyDownloadedIds.length >= total ? 'completed' : 'partial';
-
-    const finalAlbumRecord: DownloadedAlbum = {
-      ...initialAlbumRecord,
-      downloadedTrackIds: successfullyDownloadedIds,
-      status: finalStatus
-    };
-
-    setDownloadedAlbums(prev => {
-      const idx = prev.findIndex(a => a.id === albumId);
-      const nextList = idx >= 0
-        ? prev.map((a, i) => i === idx ? finalAlbumRecord : a)
-        : [...prev, finalAlbumRecord];
-      AsyncStorage.setItem(DOWNLOADED_ALBUMS_KEY, JSON.stringify(nextList));
-      return nextList;
+  const toggleOfflineOnly = useCallback(async () => {
+    setIsOfflineOnly(prev => {
+      const nextVal = !prev;
+      AsyncStorage.setItem(OFFLINE_ONLY_KEY, String(nextVal)).catch(() => {});
+      return nextVal;
     });
+  }, []);
 
-    // Clear active progress indicator after 2 seconds
-    setTimeout(() => {
+  const isDownloaded = useCallback(
+    (trackId: string, format?: DownloadFormat): boolean => {
+      const list = offlineTracksRef.current.length > 0 ? offlineTracksRef.current : offlineTracks;
+      if (format) {
+        return list.some(t => t.id === trackId && t.format === format);
+      }
+      return list.some(t => t.id === trackId);
+    },
+    [offlineTracks]
+  );
+
+  const isDownloading = useCallback(
+    (trackId: string, format?: DownloadFormat): boolean => {
+      if (format) {
+        return Boolean(activeDownloads[`${trackId}:${format}`]);
+      }
+      return Boolean(
+        activeDownloads[`${trackId}:mp3`] ||
+          activeDownloads[`${trackId}:mp4_720`] ||
+          activeDownloads[`${trackId}:mp4_1080`]
+      );
+    },
+    [activeDownloads]
+  );
+
+  const getLocalUri = useCallback(
+    (trackId: string, format: DownloadFormat = 'mp3'): string | null => {
+      const isSaved = offlineTracksRef.current.some(t => t.id === trackId && t.format === format);
+      if (!isSaved) return null;
+      const file = verifyPhysicalMediaFile(trackId, format);
+      return file ? file.uri : null;
+    },
+    []
+  );
+
+  const saveMetadata = useCallback(
+    async (track: Track) => {
+      try {
+        const updated = { ...offlineMetadataRef.current, [track.id]: track };
+        await persistMetadata(updated);
+      } catch (e) {
+        // Ignored
+      }
+    },
+    [persistMetadata]
+  );
+
+  const cancelTrackDownload = useCallback((trackId: string, format: DownloadFormat = 'mp3') => {
+    const key = `${trackId}:${format}`;
+    const controller = abortControllersRef.current.get(key);
+    if (controller) {
+      controller.abort();
+      abortControllersRef.current.delete(key);
+    }
+    setActiveDownloads(prev => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setDownloadProgress(prev => {
+      const next = { ...prev };
+      delete next[trackId];
+      return next;
+    });
+  }, []);
+
+  const downloadTrack = useCallback(
+    async (
+      track: Track,
+      format: DownloadFormat = 'mp3',
+      options?: { silentError?: boolean }
+    ): Promise<boolean> => {
+      if (!track?.id) return false;
+
+      // Verify physical file if already recorded
+      if (Platform.OS !== 'web') {
+        const existingFile = verifyPhysicalMediaFile(track.id, format);
+        if (existingFile && offlineTracksRef.current.some(t => t.id === track.id && t.format === format)) {
+          return true;
+        }
+      } else if (offlineTracksRef.current.some(t => t.id === track.id && t.format === format)) {
+        return true;
+      }
+
+      const key = `${track.id}:${format}`;
+      const existingInFlight = inFlightPromisesRef.current.get(key);
+      if (existingInFlight) {
+        return existingInFlight;
+      }
+
+      const runDownload = async (): Promise<boolean> => {
+        const controller = new AbortController();
+        abortControllersRef.current.set(key, controller);
+        setLastDownloadError(null);
+        setActiveDownloads(prev => ({ ...prev, [key]: true }));
+        setDownloadProgress(prev => ({ ...prev, [track.id]: 0.02 }));
+
+        if (Platform.OS === 'web') {
+          try {
+            const url = `${API_URL}/api/resolve-download?${
+              track.id.startsWith('itunes_')
+                ? `query=${encodeURIComponent(`${track.title} ${track.artist}`)}`
+                : `id=${encodeURIComponent(track.id)}`
+            }&quality=${downloadQualityRef.current}`;
+            const res = await fetchWithTimeout(url, { timeout: 20000, signal: controller.signal });
+            if (!res.ok) {
+              throw new Error(await parseApiError(res, 'Failed to resolve download URL'));
+            }
+            const data = await res.json();
+            const resolvedUrl =
+              format === 'mp3'
+                ? data.audioUrl
+                : format === 'mp4_720'
+                ? data.video720Url || data.fallbackVideoUrl
+                : data.video1080Url || data.video720Url || data.fallbackVideoUrl;
+            if (!resolvedUrl) throw new Error('No download URL returned by server');
+
+            const a = document.createElement('a');
+            a.href = resolvedUrl;
+            a.download = `${track.title}.${format.includes('mp4') ? 'mp4' : 'mp3'}`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+
+            const nextTracks = [
+              ...offlineTracksRef.current.filter(t => !(t.id === track.id && t.format === format)),
+              { id: track.id, format },
+            ];
+            await persistOfflineTracks(nextTracks);
+            await saveMetadata(track);
+            setDownloadProgress(prev => ({ ...prev, [track.id]: 1.0 }));
+            return true;
+          } catch (err: any) {
+            const msg = err?.message || 'Download failed';
+            setLastDownloadError(msg);
+            if (!options?.silentError) {
+              Alert.alert('Download Failed', `Could not download "${track.title}":\n\n${msg}`);
+            }
+            return false;
+          } finally {
+            abortControllersRef.current.delete(key);
+            inFlightPromisesRef.current.delete(key);
+            setActiveDownloads(prev => {
+              const next = { ...prev };
+              delete next[key];
+              return next;
+            });
+          }
+        }
+
+        const tempFile = new File(Paths.document, `${getTrackFileName(track.id, format)}.part`);
+        const finalFile = getTrackFile(track.id, format);
+
+        try {
+          let downloadUrl: string | null = null;
+          let downloadHeaders: Record<string, string> | undefined;
+
+          if (format === 'mp3') {
+            const resolved = await resolveAudioStream(track, {
+              quality: downloadQualityRef.current,
+              forDownload: true,
+              signal: controller.signal,
+            });
+            downloadUrl = resolved.audioUrl;
+            downloadHeaders = resolved.headers;
+          } else {
+            const queryParam = track.id.startsWith('itunes_')
+              ? `query=${encodeURIComponent(`${track.title} ${track.artist}`)}`
+              : `id=${encodeURIComponent(track.id)}&title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist || '')}`;
+
+            const res = await fetchWithTimeout(
+              `${API_URL}/api/resolve-download?${queryParam}&quality=${downloadQualityRef.current}`,
+              { timeout: 22000, signal: controller.signal }
+            );
+
+            if (!res.ok) {
+              throw new Error(await parseApiError(res, 'Failed to resolve download URL'));
+            }
+
+            const data = await res.json();
+            if (format === 'mp4_720') downloadUrl = data.video720Url || data.fallbackVideoUrl;
+            if (format === 'mp4_1080') downloadUrl = data.video1080Url || data.video720Url || data.fallbackVideoUrl;
+            if (data.headers && typeof data.headers === 'object') {
+              downloadHeaders = data.headers;
+            }
+          }
+
+          if (!downloadUrl || typeof downloadUrl !== 'string') {
+            throw new Error('Server did not return a valid media download URL.');
+          }
+
+          if (tempFile.exists) {
+            tempFile.delete();
+          }
+
+          await File.downloadFileAsync(downloadUrl, tempFile, {
+            idempotent: true,
+            signal: controller.signal,
+            headers: downloadHeaders,
+            onProgress: ({ bytesWritten, totalBytes }) => {
+              if (totalBytes > 0) {
+                const ratio = Math.max(0.05, Math.min(0.98, bytesWritten / totalBytes));
+                setDownloadProgress(prev => ({ ...prev, [track.id]: ratio }));
+              } else if (bytesWritten > 0) {
+                setDownloadProgress(prev => ({ ...prev, [track.id]: 0.5 }));
+              }
+            },
+          });
+
+          if (!tempFile.exists || (tempFile.size ?? 0) <= MIN_VALID_MEDIA_BYTES) {
+            throw new Error('Downloaded file is empty or incomplete.');
+          }
+
+          // Guard against accidental HTML/JSON error pages saved as media
+          if ((tempFile.size ?? 0) < 32768) {
+            try {
+              const snippet = (await tempFile.text()).trimStart().slice(0, 32).toLowerCase();
+              if (snippet.startsWith('<!doctype') || snippet.startsWith('<html') || snippet.startsWith('{"error"')) {
+                throw new Error('Server returned an error page instead of audio.');
+              }
+            } catch (textErr: any) {
+              if (textErr?.message?.includes('Server returned')) throw textErr;
+            }
+          }
+
+          if (finalFile.exists) {
+            finalFile.delete();
+          }
+          await tempFile.move(finalFile);
+
+          if (!finalFile.exists || (finalFile.size ?? 0) <= MIN_VALID_MEDIA_BYTES) {
+            throw new Error('Failed to verify saved audio file on device storage.');
+          }
+
+          const nextTracks = [
+            ...offlineTracksRef.current.filter(t => !(t.id === track.id && t.format === format)),
+            { id: track.id, format },
+          ];
+          await persistOfflineTracks(nextTracks);
+          await saveMetadata(track);
+
+          setDownloadProgress(prev => ({ ...prev, [track.id]: 1.0 }));
+          return true;
+        } catch (e: any) {
+          // Clean up any partial file so it is never treated as a valid download
+          try {
+            if (tempFile.exists) tempFile.delete();
+          } catch {
+            // Ignore cleanup errors
+          }
+
+          const isAborted = e?.name === 'AbortError' || controller.signal.aborted;
+          if (!isAborted) {
+            const msg = e?.message || 'Download failed.';
+            console.error(`Failed to download track "${track.title}":`, e);
+            setLastDownloadError(msg);
+            if (!options?.silentError) {
+              Alert.alert('Download Failed', `Could not download "${track.title}".\n\n${msg}`);
+            }
+          }
+
+          setDownloadProgress(prev => {
+            const next = { ...prev };
+            delete next[track.id];
+            return next;
+          });
+          return false;
+        } finally {
+          abortControllersRef.current.delete(key);
+          inFlightPromisesRef.current.delete(key);
+          setActiveDownloads(prev => {
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+        }
+      };
+
+      const promise = runDownload();
+      inFlightPromisesRef.current.set(key, promise);
+      return promise;
+    },
+    [persistOfflineTracks, saveMetadata]
+  );
+
+  const deleteTrack = useCallback(
+    async (trackId: string, format: DownloadFormat = 'mp3') => {
+      try {
+        const primary = getTrackFile(trackId, format);
+        if (primary.exists) primary.delete();
+        const legacy = getLegacyTrackFile(trackId, format);
+        if (legacy.exists) legacy.delete();
+
+        const updated = offlineTracksRef.current.filter(
+          t => !(t.id === trackId && t.format === format)
+        );
+        await persistOfflineTracks(updated);
+
+        if (format === 'mp3') {
+          const updatedAlbums = downloadedAlbumsRef.current
+            .map(album => {
+              if (album.downloadedTrackIds.includes(trackId)) {
+                const newIds = album.downloadedTrackIds.filter(id => id !== trackId);
+                return {
+                  ...album,
+                  downloadedTrackIds: newIds,
+                  status: (newIds.length >= album.totalTracks ? 'completed' : 'partial') as
+                    | 'completed'
+                    | 'partial',
+                };
+              }
+              return album;
+            })
+            .filter(a => a.downloadedTrackIds.length > 0);
+
+          await persistAlbums(updatedAlbums);
+        }
+      } catch (e) {
+        console.error('Error deleting offline track', e);
+      }
+    },
+    [persistAlbums, persistOfflineTracks]
+  );
+
+  const downloadAlbum = useCallback(
+    async (album: any, tracks: Track[]) => {
+      if (!album || !tracks || tracks.length === 0) return;
+      const albumId = String(album.id);
+      cancelTokensRef.current[albumId] = false;
+
+      const total = tracks.length;
+      const alreadyDownloadedIds = tracks
+        .filter(t => isDownloaded(t.id, 'mp3'))
+        .map(t => t.id);
+
+      setAlbumProgress(prev => ({
+        ...prev,
+        [albumId]: {
+          current: alreadyDownloadedIds.length,
+          total,
+          percent: total > 0 ? Math.round((alreadyDownloadedIds.length / total) * 100) : 0,
+          currentTrackTitle: 'Preparing download...',
+        },
+      }));
+
+      const initialAlbumRecord: DownloadedAlbum = {
+        id: albumId,
+        title: album.title || 'Album',
+        artist: album.artist || 'Unknown Artist',
+        artworkUrl: album.artworkUrl || '',
+        releaseYear: album.releaseYear || '',
+        totalTracks: total,
+        downloadedTrackIds: alreadyDownloadedIds,
+        tracks,
+        status: 'downloading',
+      };
+
+      const existingIdx = downloadedAlbumsRef.current.findIndex(a => a.id === albumId);
+      const initialList =
+        existingIdx >= 0
+          ? downloadedAlbumsRef.current.map((a, i) => (i === existingIdx ? initialAlbumRecord : a))
+          : [...downloadedAlbumsRef.current, initialAlbumRecord];
+      await persistAlbums(initialList);
+
+      const successfullyDownloadedIds: string[] = [...alreadyDownloadedIds];
+      let failedCount = 0;
+
+      for (let i = 0; i < tracks.length; i++) {
+        if (cancelTokensRef.current[albumId]) {
+          break;
+        }
+
+        const track = tracks[i];
+        if (isDownloaded(track.id, 'mp3')) {
+          if (!successfullyDownloadedIds.includes(track.id)) {
+            successfullyDownloadedIds.push(track.id);
+          }
+          continue;
+        }
+
+        setAlbumProgress(prev => ({
+          ...prev,
+          [albumId]: {
+            current: successfullyDownloadedIds.length,
+            total,
+            percent: Math.round((successfullyDownloadedIds.length / total) * 100),
+            currentTrackTitle: track.title,
+          },
+        }));
+
+        const success = await downloadTrack(track, 'mp3', { silentError: true });
+        if (success) {
+          if (!successfullyDownloadedIds.includes(track.id)) {
+            successfullyDownloadedIds.push(track.id);
+          }
+        } else {
+          failedCount++;
+        }
+
+        setAlbumProgress(prev => ({
+          ...prev,
+          [albumId]: {
+            current: successfullyDownloadedIds.length,
+            total,
+            percent: Math.round((successfullyDownloadedIds.length / total) * 100),
+            currentTrackTitle: track.title,
+          },
+        }));
+      }
+
+      if (successfullyDownloadedIds.length === 0) {
+        // Never save an album with 0 downloaded files as downloaded
+        const cleanedList = downloadedAlbumsRef.current.filter(a => a.id !== albumId);
+        await persistAlbums(cleanedList);
+        if (!cancelTokensRef.current[albumId]) {
+          Alert.alert(
+            'Album Download Failed',
+            `Could not download tracks for "${album.title}".${
+              lastDownloadError ? `\n\n${lastDownloadError}` : ' Check your server connection and try again.'
+            }`
+          );
+        }
+      } else {
+        const finalStatus: 'completed' | 'partial' =
+          successfullyDownloadedIds.length >= total ? 'completed' : 'partial';
+
+        const finalAlbumRecord: DownloadedAlbum = {
+          ...initialAlbumRecord,
+          downloadedTrackIds: successfullyDownloadedIds,
+          status: finalStatus,
+        };
+
+        const idx = downloadedAlbumsRef.current.findIndex(a => a.id === albumId);
+        const nextList =
+          idx >= 0
+            ? downloadedAlbumsRef.current.map((a, i) => (i === idx ? finalAlbumRecord : a))
+            : [...downloadedAlbumsRef.current, finalAlbumRecord];
+        await persistAlbums(nextList);
+
+        if (failedCount > 0 && !cancelTokensRef.current[albumId]) {
+          Alert.alert(
+            'Partial Album Download',
+            `Downloaded ${successfullyDownloadedIds.length} of ${total} tracks. ${failedCount} track(s) failed to download.`
+          );
+        }
+      }
+
+      setTimeout(() => {
+        setAlbumProgress(prev => {
+          const next = { ...prev };
+          delete next[albumId];
+          return next;
+        });
+      }, 1500);
+    },
+    [downloadTrack, isDownloaded, lastDownloadError, persistAlbums]
+  );
+
+  const cancelAlbumDownload = useCallback(
+    (albumId: string) => {
+      cancelTokensRef.current[albumId] = true;
+      const target = downloadedAlbumsRef.current.find(a => a.id === albumId);
+      if (target) {
+        for (const t of target.tracks) {
+          const key = `${t.id}:mp3`;
+          const controller = abortControllersRef.current.get(key);
+          if (controller) {
+            controller.abort();
+          }
+        }
+      }
+
       setAlbumProgress(prev => {
         const next = { ...prev };
         delete next[albumId];
         return next;
       });
-    }, 2000);
-  };
 
-  const cancelAlbumDownload = (albumId: string) => {
-    cancelTokensRef.current[albumId] = true;
-    setAlbumProgress(prev => {
-      const next = { ...prev };
-      delete next[albumId];
-      return next;
-    });
-
-    setDownloadedAlbums(prev => {
-      const nextList = prev.map(a => a.id === albumId ? { ...a, status: 'partial' as const } : a);
-      AsyncStorage.setItem(DOWNLOADED_ALBUMS_KEY, JSON.stringify(nextList));
-      return nextList;
-    });
-  };
-
-  const removeDownloadedAlbum = async (albumId: string) => {
-    const targetAlbum = downloadedAlbums.find(a => a.id === albumId);
-    if (!targetAlbum) return;
-
-    // 1. Delete physical audio files for all album tracks
-    for (const track of targetAlbum.tracks) {
-      try {
-        const file = new File(Paths.document, `track_${track.id}.mp3`);
-        if (file.exists) {
-          file.delete();
-        }
-      } catch (e) {
-        // Ignored
-      }
-    }
-
-    // 2. Remove tracks from offlineTracks state
-    const trackIdsSet = new Set(targetAlbum.tracks.map(t => t.id));
-    const newOfflineTracks = offlineTracks.filter(ot => !trackIdsSet.has(ot.id));
-    setOfflineTracks(newOfflineTracks);
-    await AsyncStorage.setItem(OFFLINE_TRACKS_KEY, JSON.stringify(newOfflineTracks));
-
-    // 3. Remove album from downloadedAlbums state
-    const newDownloadedAlbums = downloadedAlbums.filter(a => a.id !== albumId);
-    setDownloadedAlbums(newDownloadedAlbums);
-    await AsyncStorage.setItem(DOWNLOADED_ALBUMS_KEY, JSON.stringify(newDownloadedAlbums));
-  };
-
-  const getAlbumStatus = (albumId: string) => {
-    const album = downloadedAlbums.find(a => a.id === albumId);
-    if (!album) {
-      return { isDownloaded: false, status: 'none' as const, count: 0, total: 0 };
-    }
-    const count = album.downloadedTrackIds.length;
-    const total = album.totalTracks;
-    const isCompleted = count >= total && total > 0;
-    return {
-      isDownloaded: count > 0,
-      status: album.status,
-      count,
-      total
-    };
-  };
-
-  return (
-    <OfflineContext.Provider
-      value={{
-        isOfflineOnly,
-        setOfflineOnly,
-        toggleOfflineOnly,
-        offlineTracks,
-        offlineMetadata,
-        downloadedAlbums,
-        downloadProgress,
-        albumProgress,
-        downloadTrack,
-        deleteTrack,
-        downloadAlbum,
-        cancelAlbumDownload,
-        removeDownloadedAlbum,
-        isDownloaded,
-        getAlbumStatus,
-        getLocalUri,
-      }}
-    >
-      {children}
-    </OfflineContext.Provider>
+      const nextList = downloadedAlbumsRef.current
+        .map(a => (a.id === albumId ? { ...a, status: 'partial' as const } : a))
+        .filter(a => a.downloadedTrackIds.length > 0);
+      persistAlbums(nextList);
+    },
+    [persistAlbums]
   );
+
+  const removeDownloadedAlbum = useCallback(
+    async (albumId: string) => {
+      const targetAlbum = downloadedAlbumsRef.current.find(a => a.id === albumId);
+      if (!targetAlbum) return;
+
+      for (const track of targetAlbum.tracks) {
+        try {
+          const file = getTrackFile(track.id, 'mp3');
+          if (file.exists) file.delete();
+          const legacy = getLegacyTrackFile(track.id, 'mp3');
+          if (legacy.exists) legacy.delete();
+        } catch (e) {
+          // Ignored
+        }
+      }
+
+      const trackIdsSet = new Set(targetAlbum.tracks.map(t => t.id));
+      const newOfflineTracks = offlineTracksRef.current.filter(
+        ot => !(trackIdsSet.has(ot.id) && ot.format === 'mp3')
+      );
+      await persistOfflineTracks(newOfflineTracks);
+
+      const newDownloadedAlbums = downloadedAlbumsRef.current.filter(a => a.id !== albumId);
+      await persistAlbums(newDownloadedAlbums);
+    },
+    [persistAlbums, persistOfflineTracks]
+  );
+
+  const getAlbumStatus = useCallback(
+    (albumId: string) => {
+      const album = downloadedAlbums.find(a => a.id === albumId);
+      if (!album) {
+        return { isDownloaded: false, status: 'none' as const, count: 0, total: 0 };
+      }
+      const count = album.downloadedTrackIds.length;
+      const total = album.totalTracks;
+      return {
+        isDownloaded: count > 0,
+        status: album.status,
+        count,
+        total,
+      };
+    },
+    [downloadedAlbums]
+  );
+
+  const value = useMemo<OfflineContextType>(
+    () => ({
+      isOfflineOnly,
+      setOfflineOnly,
+      toggleOfflineOnly,
+      offlineTracks,
+      offlineMetadata,
+      downloadedAlbums,
+      downloadProgress,
+      activeDownloads,
+      albumProgress,
+      lastDownloadError,
+      downloadTrack,
+      cancelTrackDownload,
+      deleteTrack,
+      downloadAlbum,
+      cancelAlbumDownload,
+      removeDownloadedAlbum,
+      isDownloaded,
+      isDownloading,
+      getAlbumStatus,
+      getLocalUri,
+    }),
+    [
+      isOfflineOnly,
+      setOfflineOnly,
+      toggleOfflineOnly,
+      offlineTracks,
+      offlineMetadata,
+      downloadedAlbums,
+      downloadProgress,
+      activeDownloads,
+      albumProgress,
+      lastDownloadError,
+      downloadTrack,
+      cancelTrackDownload,
+      deleteTrack,
+      downloadAlbum,
+      cancelAlbumDownload,
+      removeDownloadedAlbum,
+      isDownloaded,
+      isDownloading,
+      getAlbumStatus,
+      getLocalUri,
+    ]
+  );
+
+  return <OfflineContext.Provider value={value}>{children}</OfflineContext.Provider>;
 };
 
 export const useOffline = () => {

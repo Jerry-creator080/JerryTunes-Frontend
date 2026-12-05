@@ -72,6 +72,8 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const lineLayouts = useRef<{ [key: number]: { y: number; height: number } }>({});
   const hasInitiallyScrolled = useRef<boolean>(false);
+  const durationRef = useRef(duration);
+  durationRef.current = duration;
 
   // Fetch lyrics whenever title or artist changes
   useEffect(() => {
@@ -88,7 +90,8 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
       setIsFollowing(true);
 
       try {
-        const durationSec = duration ? Math.floor(duration / 1000) : undefined;
+        const d = durationRef.current;
+        const durationSec = d && d > 0 ? Math.floor(d / 1000) : undefined;
         const query = new URLSearchParams({
           title,
           artist: artist || '',
@@ -125,7 +128,7 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [title, artist, duration]);
+  }, [title, artist]);
 
   // Center target calculation with layout positions
   const scrollToLine = useCallback((index: number, animated = true) => {

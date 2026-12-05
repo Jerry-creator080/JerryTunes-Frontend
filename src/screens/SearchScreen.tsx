@@ -10,7 +10,8 @@ import {
   ScrollView, 
   Image, 
   Dimensions, 
-  Alert 
+  Alert,
+  Keyboard
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAudio } from '../context/AudioContext';
@@ -21,7 +22,7 @@ import { Artwork } from '../components/Artwork';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
-import { API_URL, fetchWithTimeout } from '../config/api';
+import { API_URL, fetchWithTimeout, parseApiError } from '../config/api';
 
 const { width } = Dimensions.get('window');
 const TILE_WIDTH = (width - 44) / 2;
@@ -62,7 +63,7 @@ export const SearchScreen = () => {
   ]);
   const [selectedTrack, setSelectedTrack] = useState<any>(null);
 
-  const { playTrack, currentTrack, player, pause, resume } = useAudio();
+  const { playTrack, currentTrack, isPlaying, isBuffering, pause, resume } = useAudio();
   const { isOfflineOnly, offlineTracks, downloadedAlbums, offlineMetadata } = useOffline();
   const { history } = useHistory();
   const insets = useSafeAreaInsets();
@@ -139,8 +140,9 @@ export const SearchScreen = () => {
 
       // In "All" filter, fetch albums in parallel to populate the direct albums section
       if (filter === 'All') {
-        const itunesAlbumsPromise = fetch(
-          `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=album&limit=6`
+        const itunesAlbumsPromise = fetchWithTimeout(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=album&limit=6`,
+          { timeout: 8000 }
         )
           .then(r => r.json())
           .then(data => {
@@ -160,7 +162,7 @@ export const SearchScreen = () => {
           .catch(() => []);
 
         const [mainRes, albData] = await Promise.all([
-          fetchWithTimeout(endpoint, { timeout: 8000 }),
+          fetchWithTimeout(endpoint, { timeout: 12000 }),
           itunesAlbumsPromise
         ]);
 
@@ -172,10 +174,10 @@ export const SearchScreen = () => {
           const updated = [query, ...searchHistory.filter(q => q.toLowerCase() !== query.toLowerCase())].slice(0, 10);
           saveHistory(updated);
         } else {
-          setError('Failed to fetch search results');
+          setError(await parseApiError(mainRes, 'Failed to fetch search results'));
         }
       } else {
-        const res = await fetchWithTimeout(endpoint, { timeout: 8000 });
+        const res = await fetchWithTimeout(endpoint, { timeout: 12000 });
         if (res.ok) {
           const data = await res.json();
           if (filter === 'Albums' && data.results) {
@@ -195,7 +197,7 @@ export const SearchScreen = () => {
           const updated = [query, ...searchHistory.filter(q => q.toLowerCase() !== query.toLowerCase())].slice(0, 10);
           saveHistory(updated);
         } else {
-          setError('Failed to fetch search results');
+          setError(await parseApiError(res, 'Failed to fetch search results'));
         }
       }
     } catch (e: any) {
@@ -249,13 +251,15 @@ export const SearchScreen = () => {
   };
 
   const selectQuery = (q: string) => {
+    Keyboard.dismiss();
     setSearchQuery(q);
     executeSearch(q);
   };
 
   const handleInstantPlayToggle = (item: any) => {
+    Keyboard.dismiss();
     if (currentTrack?.id === item.id) {
-      if (player.playing) {
+      if (isPlaying || isBuffering) {
         pause();
       } else {
         resume();
@@ -414,6 +418,13 @@ export const SearchScreen = () => {
           ) : error ? (
             <View style={styles.centerBox}>
               <Text style={styles.errorText}>{error}</Text>
+              <TouchableOpacity
+                style={styles.retryBtn}
+                onPress={() => executeSearch(searchQuery)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.retryBtnText}>Retry</Text>
+              </TouchableOpacity>
             </View>
           ) : results.length === 0 && matchedAlbums.length === 0 ? (
             <View style={styles.centerBox}>
@@ -443,10 +454,14 @@ export const SearchScreen = () => {
                     </View>
                     <TouchableOpacity
                       style={styles.topResultPlayBtn}
-                      onPress={() => playTrack(topResult, { source: 'search', tracks: results })}
+                      onPress={() => handleInstantPlayToggle(topResult)}
                       activeOpacity={0.8}
                     >
-                      <Ionicons name="play" size={20} color="#000000" />
+                      <Ionicons
+                        name={currentTrack?.id === topResult.id && isPlaying ? 'pause' : 'play'}
+                        size={20}
+                        color="#000000"
+                      />
                     </TouchableOpacity>
                   </TouchableOpacity>
                 </View>
@@ -523,7 +538,7 @@ export const SearchScreen = () => {
                     {activeFilter === 'Artists' ? 'Artist Tracks' : 'Songs'}
                   </Text>
                   {results.slice(0, activeFilter === 'Songs' ? 25 : 15).map((item, idx) => {
-                    const isItemPlaying = currentTrack?.id === item.id && player.playing;
+                    const isItemPlaying = currentTrack?.id === item.id && isPlaying;
                     const isItemActive = currentTrack?.id === item.id;
 
                     return (
@@ -542,12 +557,16 @@ export const SearchScreen = () => {
                           onPress={() => handleInstantPlayToggle(item)}
                           activeOpacity={0.7}
                         >
-                          <Ionicons
-                            name={isItemPlaying ? "pause" : "play"}
-                            size={14}
-                            color={isItemActive ? "#000000" : "#FFFFFF"}
-                            style={{ marginLeft: isItemPlaying ? 0 : 2 }}
-                          />
+                          {isItemActive && isBuffering ? (
+                            <ActivityIndicator size="small" color="#000000" />
+                          ) : (
+                            <Ionicons
+                              name={isItemPlaying ? "pause" : "play"}
+                              size={14}
+                              color={isItemActive ? "#000000" : "#FFFFFF"}
+                              style={{ marginLeft: isItemPlaying ? 0 : 2 }}
+                            />
+                          )}
                         </TouchableOpacity>
 
                         <Artwork url={item.artworkUrl} size={46} style={styles.songResultArt} />
@@ -751,6 +770,20 @@ const styles = StyleSheet.create({
   errorText: {
     color: '#FF453A',
     fontSize: 14,
+    textAlign: 'center',
+    paddingHorizontal: 20,
+  },
+  retryBtn: {
+    marginTop: 14,
+    backgroundColor: '#27272A',
+    paddingHorizontal: 20,
+    paddingVertical: 9,
+    borderRadius: 18,
+  },
+  retryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
   },
   emptyTitle: {
     fontSize: 17,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   FlatList,
@@ -10,7 +10,8 @@ import {
   Modal,
   TouchableWithoutFeedback,
   Dimensions,
-  ActivityIndicator
+  ActivityIndicator,
+  RefreshControl
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAudio } from '../context/AudioContext';
@@ -33,6 +34,8 @@ export const HomeScreen = ({ navigation }: any) => {
   const [topArtists, setTopArtists] = useState<any[]>([]);
   const [videos, setVideos] = useState<any[]>([]);
   const [feedLoading, setFeedLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [feedError, setFeedError] = useState<string | null>(null);
 
   const { playTrack } = useAudio();
   const { history } = useHistory();
@@ -53,34 +56,35 @@ export const HomeScreen = ({ navigation }: any) => {
     return 'Good evening';
   };
 
-  useEffect(() => {
+  const fetchHomeFeed = useCallback(async (isRefresh = false) => {
     if (isOfflineOnly) return;
-    let isMounted = true;
-    const fetchHomeFeed = async () => {
-      setFeedLoading(true);
-      try {
-        const res = await fetchWithTimeout(`${API_URL}/api/home`, { timeout: 8000 });
-        if (res.ok) {
-          const data = await res.json();
-          if (isMounted) {
-            if (data.trending) setTrending(data.trending);
-            if (data.topAlbums) setTopAlbums(data.topAlbums);
-            if (data.topArtists) setTopArtists(data.topArtists);
-            if (data.videos) setVideos(data.videos);
-          }
-        }
-      } catch (err) {
-        // Fallback gracefully
-      } finally {
-        if (isMounted) setFeedLoading(false);
+    if (isRefresh) setRefreshing(true);
+    else setFeedLoading(true);
+    setFeedError(null);
+    try {
+      const res = await fetchWithTimeout(`${API_URL}/api/home`, { timeout: 12000 });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.trending) setTrending(data.trending);
+        if (data.topAlbums) setTopAlbums(data.topAlbums);
+        if (data.topArtists) setTopArtists(data.topArtists);
+        if (data.videos) setVideos(data.videos);
+      } else {
+        setFeedError(`Unable to load feed (HTTP ${res.status})`);
       }
-    };
+    } catch (err: any) {
+      setFeedError(err?.message || 'Unable to connect to music server');
+    } finally {
+      setFeedLoading(false);
+      setRefreshing(false);
+    }
+  }, [isOfflineOnly]);
 
-    fetchHomeFeed();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  useEffect(() => {
+    if (!isOfflineOnly && topAlbums.length === 0) {
+      fetchHomeFeed();
+    }
+  }, [isOfflineOnly, topAlbums.length, fetchHomeFeed]);
 
   return (
     <View style={[styles.screenWrapper, { paddingTop: insets.top }]}>
@@ -162,6 +166,11 @@ export const HomeScreen = ({ navigation }: any) => {
           style={styles.container}
           contentContainerStyle={{ paddingBottom: insets.bottom + 110 }}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            !isOfflineOnly ? (
+              <RefreshControl refreshing={refreshing} onRefresh={() => fetchHomeFeed(true)} tintColor="#FFFFFF" />
+            ) : undefined
+          }
         >
           {/* Greeting */}
           <View style={styles.greetingContainer}>
@@ -192,7 +201,7 @@ export const HomeScreen = ({ navigation }: any) => {
                 <View style={styles.sectionContainer}>
                   <TouchableOpacity
                     style={styles.clickableSectionHeader}
-                    onPress={() => navigation.navigate('Library')}
+                    onPress={() => navigation.navigate('LibraryTab', { screen: 'LibraryMain' })}
                     activeOpacity={0.7}
                   >
                     <Text style={styles.sectionTitle}>Downloaded Songs</Text>
@@ -272,12 +281,33 @@ export const HomeScreen = ({ navigation }: any) => {
           ) : (
             /* Online Content Flow */
             <View>
+              {/* Online Feed Loading / Error Fallback */}
+              {feedLoading && topAlbums.length === 0 && (
+                <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+                  <ActivityIndicator size="large" color="#FFFFFF" />
+                </View>
+              )}
+              {feedError && topAlbums.length === 0 && !feedLoading && (
+                <View style={styles.emptyOfflineBox}>
+                  <Ionicons name="cloud-offline-outline" size={44} color="#71717A" style={{ marginBottom: 12 }} />
+                  <Text style={styles.emptyOfflineTitle}>Couldn't Load Home Feed</Text>
+                  <Text style={styles.emptyOfflineDesc}>{feedError}</Text>
+                  <TouchableOpacity
+                    style={styles.emptyTurnOffBtn}
+                    onPress={() => fetchHomeFeed()}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.emptyTurnOffBtnText}>Retry</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
               {/* 1. "Recently Played" Horizontal Carousel - STRICTLY USER PLAYED TRACKS ONLY */}
               {history.length > 0 && (
                 <View style={styles.sectionContainer}>
                   <TouchableOpacity
                     style={styles.clickableSectionHeader}
-                    onPress={() => navigation.navigate('Library')}
+                    onPress={() => navigation.navigate('LibraryTab', { screen: 'LibraryMain' })}
                     activeOpacity={0.7}
                   >
                     <Text style={styles.sectionTitle}>Recently Played</Text>

@@ -1,16 +1,17 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  View, 
-  Text, 
-  StyleSheet, 
-  TouchableOpacity, 
-  Dimensions, 
-  FlatList, 
-  ScrollView,
-  Alert
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  Dimensions,
+  FlatList,
+  Alert,
+  Animated,
+  PanResponder,
+  ActivityIndicator,
 } from 'react-native';
 import { useAudio } from '../context/AudioContext';
-import { useAudioPlayerStatus } from 'expo-audio';
 import { useLibrary } from '../context/LibraryContext';
 import { useSleepTimer } from '../context/SleepTimerContext';
 import { useOffline } from '../context/OfflineContext';
@@ -18,18 +19,20 @@ import { useAudioSettings } from '../context/AudioSettingsContext';
 import { SleepTimerModal } from '../components/SleepTimerModal';
 import { ActionSheet } from '../components/ActionSheet';
 import { Artwork } from '../components/Artwork';
+import { QueueItemRow } from '../components/QueueItemRow';
 import Slider from '@react-native-community/slider';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { LyricsView } from '../components/LyricsView';
 
-const { width } = Dimensions.get('window');
+const { width, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const ARTWORK_SIZE = Math.min(width - 56, 340);
 
 const parseDurationToMs = (durationStr: string): number => {
   if (!durationStr) return 0;
   const parts = durationStr.split(':').map(Number);
+  if (parts.some(isNaN)) return 0;
   if (parts.length === 2) {
     return (parts[0] * 60 + parts[1]) * 1000;
   } else if (parts.length === 3) {
@@ -39,34 +42,63 @@ const parseDurationToMs = (durationStr: string): number => {
 };
 
 export const NowPlayingScreen = () => {
-  const { 
-    currentTrack, player, isResolving, playbackContext, queue,
-    pause, resume, seek, next, previous, playTrack, clearQueue,
-    removeFromQueue, reorderQueue, setFullQueue,
-    shuffleMode, repeatMode, toggleShuffle, toggleRepeat 
+  const {
+    currentTrack,
+    player,
+    playerState,
+    isResolving,
+    isPlaying,
+    isBuffering,
+    hasNext,
+    currentTimeMs,
+    durationMs,
+    playbackError,
+    playbackContext,
+    upcomingTracks,
+    autoplay,
+    setAutoplay,
+    pause,
+    resume,
+    retryPlayback,
+    seek,
+    next,
+    previous,
+    playTrack,
+    clearQueue,
+    removeFromQueue,
+    reorderQueue,
+    restoreQueueState,
+    getQueueSnapshot,
+    shuffleMode,
+    repeatMode,
+    toggleShuffle,
+    toggleRepeat,
   } = useAudio();
-  const status = useAudioPlayerStatus(player);
-  
+
   const [localTrackId, setLocalTrackId] = useState(currentTrack?.id);
   const [staleLock, setStaleLock] = useState(false);
   const [viewMode, setViewMode] = useState<'artwork' | 'lyrics' | 'queue'>('artwork');
-  const [volume, setVolume] = useState(1.0);
-  const [autoplay, setAutoplay] = useState(true);
+  const [draggingQueueIndex, setDraggingQueueIndex] = useState<number | null>(null);
+  const [volume, setVolume] = useState(() => {
+    try {
+      return typeof player.volume === 'number' ? player.volume : 1.0;
+    } catch {
+      return 1.0;
+    }
+  });
 
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubPosition, setScrubPosition] = useState(0);
 
-  // 6-second queue undo state
   const [undoAction, setUndoAction] = useState<{
     type: 'clear' | 'remove';
-    tracks: any[];
-    removedIndex?: number;
+    snapshot: ReturnType<typeof getQueueSnapshot>;
     timer?: any;
   } | null>(null);
 
   const { isFavorite, toggleFavorite } = useLibrary();
   const { remainingMinutes, isEndOfTrack, timerEndMs } = useSleepTimer();
-  const { isDownloaded, downloadTrack } = useOffline();
+  const { isDownloaded, isDownloading, downloadTrack, deleteTrack } = useOffline();
   const { streamingQuality, equalizerPreset, getQualityLabel, getPresetLabel } = useAudioSettings();
 
   const [showOptionsSheet, setShowOptionsSheet] = useState(false);
@@ -75,50 +107,224 @@ export const NowPlayingScreen = () => {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
 
+  // Gesture animations: panY (swipe down to collapse) & swipeX (swipe left/right to skip track)
+  const panY = useRef(new Animated.Value(0)).current;
+  const swipeX = useRef(new Animated.Value(0)).current;
+  const nextRef = useRef(next);
+  const previousRef = useRef(previous);
+  const hasNextRef = useRef(hasNext);
+  const goBackRef = useRef(() => navigation.goBack());
+
+  useEffect(() => {
+    panY.setValue(0);
+    swipeX.setValue(0);
+  }, [panY, swipeX]);
+
+  useEffect(() => {
+    nextRef.current = next;
+    previousRef.current = previous;
+    hasNextRef.current = hasNext;
+    goBackRef.current = () => navigation.goBack();
+  }, [next, previous, hasNext, navigation]);
+
+  // Header vertical swipe-down responder (works in Artwork, Lyrics, and Queue modes)
+  const headerPanResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) =>
+        g.dy > 10 && Math.abs(g.dy) > Math.abs(g.dx) * 1.2,
+      onPanResponderMove: (_, g) => {
+        if (g.dy > 0) {
+          panY.setValue(g.dy);
+        }
+      },
+      onPanResponderRelease: (_, g) => {
+        if (g.dy > 80 || g.vy > 0.65) {
+          Animated.timing(panY, {
+            toValue: SCREEN_HEIGHT,
+            duration: 160,
+            useNativeDriver: true,
+          }).start(() => {
+            goBackRef.current();
+          });
+        } else {
+          Animated.spring(panY, {
+            toValue: 0,
+            tension: 90,
+            friction: 10,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(panY, {
+          toValue: 0,
+          tension: 90,
+          friction: 10,
+          useNativeDriver: true,
+        }).start();
+      },
+    })
+  ).current;
+
+  // Artwork area responder: handles swipe-down to collapse AND swipe-left/right to change track
+  const activeGestureAxisRef = useRef<'none' | 'x' | 'y'>('none');
+  const artworkPanResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => {
+        const absX = Math.abs(g.dx);
+        const absY = Math.abs(g.dy);
+        if (g.dy > 14 && absY > absX * 1.3) {
+          activeGestureAxisRef.current = 'y';
+          return true;
+        }
+        if (absX > 14 && absX > absY * 1.3) {
+          activeGestureAxisRef.current = 'x';
+          return true;
+        }
+        return false;
+      },
+      onPanResponderGrant: () => {
+        // Keep axis determined in onMoveShouldSetPanResponder
+      },
+      onPanResponderMove: (_, g) => {
+        if (activeGestureAxisRef.current === 'y') {
+          if (g.dy > 0) panY.setValue(g.dy);
+        } else if (activeGestureAxisRef.current === 'x') {
+          const limit = 120;
+          const dx = g.dx;
+          const factor = dx < 0 && !hasNextRef.current ? 0.35 : 1;
+          const damped =
+            Math.abs(dx) < limit
+              ? dx * factor
+              : (dx > 0 ? 1 : -1) * (limit + (Math.abs(dx) - limit) * 0.35) * factor;
+          swipeX.setValue(damped);
+        }
+      },
+      onPanResponderRelease: (_, g) => {
+        const axis = activeGestureAxisRef.current;
+        activeGestureAxisRef.current = 'none';
+
+        if (axis === 'y') {
+          if (g.dy > 90 || g.vy > 0.65) {
+            Animated.timing(panY, {
+              toValue: SCREEN_HEIGHT,
+              duration: 160,
+              useNativeDriver: true,
+            }).start(() => {
+              goBackRef.current();
+            });
+          } else {
+            Animated.spring(panY, {
+              toValue: 0,
+              tension: 90,
+              friction: 10,
+              useNativeDriver: true,
+            }).start();
+          }
+          return;
+        }
+
+        if (axis === 'x') {
+          if ((g.dx < -60 || g.vx < -0.6) && hasNextRef.current) {
+            Animated.timing(swipeX, {
+              toValue: -width,
+              duration: 140,
+              useNativeDriver: true,
+            }).start(() => {
+              nextRef.current();
+              swipeX.setValue(width * 0.35);
+              Animated.spring(swipeX, {
+                toValue: 0,
+                tension: 80,
+                friction: 10,
+                useNativeDriver: true,
+              }).start();
+            });
+          } else if (g.dx > 60 || g.vx > 0.6) {
+            Animated.timing(swipeX, {
+              toValue: width,
+              duration: 140,
+              useNativeDriver: true,
+            }).start(() => {
+              previousRef.current();
+              swipeX.setValue(-width * 0.35);
+              Animated.spring(swipeX, {
+                toValue: 0,
+                tension: 80,
+                friction: 10,
+                useNativeDriver: true,
+              }).start();
+            });
+          } else {
+            Animated.spring(swipeX, {
+              toValue: 0,
+              tension: 90,
+              friction: 9,
+              useNativeDriver: true,
+            }).start();
+          }
+        }
+      },
+      onPanResponderTerminate: () => {
+        activeGestureAxisRef.current = 'none';
+        Animated.parallel([
+          Animated.spring(panY, { toValue: 0, tension: 90, friction: 10, useNativeDriver: true }),
+          Animated.spring(swipeX, { toValue: 0, tension: 90, friction: 10, useNativeDriver: true }),
+        ]).start();
+      },
+    })
+  ).current;
+
+  const navigateFromModal = (screenName: string, params?: any) => {
+    const state = navigation.getState?.();
+    const tabsRoute = state?.routes?.find((r: any) => r.name === 'Tabs');
+    const activeTabName =
+      tabsRoute?.state?.routeNames?.[tabsRoute.state.index ?? 0] || 'HomeTab';
+
+    navigation.goBack();
+    setTimeout(() => {
+      navigation.navigate('Tabs', {
+        screen: activeTabName,
+        params: {
+          screen: screenName,
+          params,
+        },
+      });
+    }, 60);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (undoAction?.timer) clearTimeout(undoAction.timer);
+    };
+  }, [undoAction]);
+
   const handleClearWithUndo = () => {
     if (upcomingTracks.length === 0) return;
-    const backup = [...upcomingTracks];
+    const snapshot = getQueueSnapshot();
     clearQueue();
     if (undoAction?.timer) clearTimeout(undoAction.timer);
     const timer = setTimeout(() => {
       setUndoAction(null);
     }, 6000);
-    setUndoAction({ type: 'clear', tracks: backup, timer });
+    setUndoAction({ type: 'clear', snapshot, timer });
   };
 
-  const handleRemoveWithUndo = (item: any, index: number) => {
+  const handleRemoveWithUndo = (index: number) => {
+    const snapshot = getQueueSnapshot();
     removeFromQueue(index);
     if (undoAction?.timer) clearTimeout(undoAction.timer);
     const timer = setTimeout(() => {
       setUndoAction(null);
     }, 6000);
-    setUndoAction({ type: 'remove', tracks: [item], removedIndex: index, timer });
+    setUndoAction({ type: 'remove', snapshot, timer });
   };
 
   const handleUndo = () => {
     if (!undoAction) return;
     if (undoAction.timer) clearTimeout(undoAction.timer);
-    if (undoAction.type === 'clear') {
-      setFullQueue(undoAction.tracks);
-    } else if (undoAction.type === 'remove' && undoAction.tracks.length > 0) {
-      const restored = [...queue];
-      const idx = undoAction.removedIndex !== undefined ? undoAction.removedIndex : restored.length;
-      restored.splice(idx, 0, undoAction.tracks[0]);
-      setFullQueue(restored);
-    }
+    restoreQueueState(undoAction.snapshot);
     setUndoAction(null);
-  };
-
-  const handleMoveUp = (index: number) => {
-    if (index > 0) {
-      reorderQueue(index, index - 1);
-    }
-  };
-
-  const handleMoveDown = (index: number) => {
-    if (index < upcomingTracks.length - 1) {
-      reorderQueue(index, index + 1);
-    }
   };
 
   useEffect(() => {
@@ -129,24 +335,28 @@ export const NowPlayingScreen = () => {
   }, [currentTrack?.id, localTrackId]);
 
   useEffect(() => {
-    if (staleLock && status.currentTime < 1) {
+    if (staleLock && currentTimeMs < 1000) {
       setStaleLock(false);
     }
-  }, [status.currentTime, staleLock]);
+  }, [currentTimeMs, staleLock]);
 
-  const isPlaying = status.playing || isResolving;
-  const position = isResolving || staleLock ? 0 : status.currentTime * 1000;
-  
+  const position = isResolving || staleLock ? 0 : currentTimeMs;
   const parsedDuration = currentTrack?.duration ? parseDurationToMs(currentTrack.duration) : 0;
-  const duration = parsedDuration > 0 ? parsedDuration : status.duration * 1000;
+  const duration = parsedDuration > 0 ? parsedDuration : durationMs;
   const displayPosition = isScrubbing ? scrubPosition : position;
 
   const isFav = currentTrack ? isFavorite(currentTrack.id) : false;
 
   if (!currentTrack) {
     return (
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <Text style={{ color: '#FFFFFF' }}>No track playing</Text>
+      <View style={[styles.container, { paddingTop: insets.top, justifyContent: 'center', alignItems: 'center' }]}>
+        <Text style={{ color: '#FFFFFF', fontSize: 16, marginBottom: 16 }}>No track playing</Text>
+        <TouchableOpacity
+          style={styles.retryPillBtn}
+          onPress={() => navigation.goBack()}
+        >
+          <Text style={{ color: '#000000', fontWeight: '700' }}>Close</Text>
+        </TouchableOpacity>
       </View>
     );
   }
@@ -165,7 +375,7 @@ export const NowPlayingScreen = () => {
   };
 
   const handleForward10 = async () => {
-    const target = Math.min(duration, displayPosition + 10000);
+    const target = Math.min(duration > 0 ? duration : displayPosition + 10000, displayPosition + 10000);
     setScrubPosition(target);
     await seek(target);
   };
@@ -173,80 +383,105 @@ export const NowPlayingScreen = () => {
   const handleVolumeChange = (val: number) => {
     setVolume(val);
     try {
-      if (player && typeof (player as any).volume === 'number') {
-        (player as any).volume = val;
-      }
+      player.volume = val;
     } catch (e) {
       // Ignored
     }
   };
 
-  // Up Next Queue list
-  const upcomingTracks = playbackContext?.tracks?.length 
-    ? playbackContext.tracks.filter(t => t.id !== currentTrack.id)
-    : queue;
-
-  const isCurrentDownloaded = currentTrack ? isDownloaded(currentTrack.id) : false;
+  const isCurrentDownloaded = isDownloaded(currentTrack.id, 'mp3');
+  const isCurrentDownloading = isDownloading(currentTrack.id, 'mp3');
 
   const playerOptions = [
     {
-      label: timerEndMs || isEndOfTrack 
-        ? `Sleep Timer: ${isEndOfTrack ? 'End of Song' : `${remainingMinutes}m left`} 🌙`
-        : 'Set Sleep Timer 🌙',
+      label:
+        timerEndMs || isEndOfTrack
+          ? `Sleep Timer: ${isEndOfTrack ? 'End of Song' : `${remainingMinutes}m left`}`
+          : 'Set Sleep Timer',
       onPress: () => setShowSleepTimerModal(true),
     },
     {
       label: `Audio Quality: ${getQualityLabel(streamingQuality)}`,
-      onPress: () => navigation.navigate('Settings'),
+      onPress: () => navigateFromModal('Settings'),
     },
     {
       label: `Sound Profile: ${getPresetLabel(equalizerPreset)}`,
-      onPress: () => navigation.navigate('Settings'),
+      onPress: () => navigateFromModal('Settings'),
     },
-    ...(currentTrack?.album ? [{
-      label: `Go to Album: ${currentTrack.album}`,
-      onPress: () => {
-        navigation.navigate('AlbumDetail', { 
-          albumId: currentTrack.album, 
-          albumData: { title: currentTrack.album, artist: currentTrack.artist, artworkUrl: currentTrack.artworkUrl } 
-        });
-      }
-    }] : []),
+    ...(currentTrack?.album
+      ? [
+          {
+            label: `Go to Album: ${currentTrack.album}`,
+            onPress: () =>
+              navigateFromModal('AlbumDetail', {
+                albumId: undefined,
+                albumData: {
+                  title: currentTrack.album,
+                  artist: currentTrack.artist,
+                  artworkUrl: currentTrack.artworkUrl,
+                },
+              }),
+          },
+        ]
+      : []),
+    ...(currentTrack?.artist
+      ? [
+          {
+            label: `Go to Artist: ${currentTrack.artist}`,
+            onPress: () =>
+              navigateFromModal('Artist', {
+                artistName: currentTrack.artist,
+                channelId: currentTrack.channelId,
+              }),
+          },
+        ]
+      : []),
     {
-      label: `Go to Artist: ${currentTrack?.artist || ''}`,
+      label: isCurrentDownloading
+        ? 'Downloading Audio (MP3)...'
+        : isCurrentDownloaded
+        ? 'Remove Offline Audio (MP3)'
+        : 'Download Track (MP3)',
       onPress: () => {
-        if (currentTrack?.artist) {
-          navigation.navigate('Artist', { artistName: currentTrack.artist });
+        if (isCurrentDownloaded) {
+          Alert.alert('Remove Download', `Remove "${currentTrack.title}" from offline storage?`, [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Remove', style: 'destructive', onPress: () => deleteTrack(currentTrack.id, 'mp3') },
+          ]);
+        } else {
+          downloadTrack(currentTrack, 'mp3');
         }
-      }
-    },
-    {
-      label: isCurrentDownloaded ? 'Downloaded to Device (Offline Ready)' : 'Download Track (MP3)',
-      onPress: () => {
-        if (!isCurrentDownloaded && currentTrack) downloadTrack(currentTrack, 'mp3');
-      }
+      },
+      destructive: isCurrentDownloaded,
     },
     {
       label: 'Watch Music Video',
-      onPress: () => {
-        if (currentTrack) navigation.navigate('Video', { track: currentTrack });
-      }
-    }
+      onPress: () => navigation.navigate('Video', { track: currentTrack }),
+    },
   ];
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top + 6, paddingBottom: insets.bottom + 8 }]}>
-      {/* Top Header Bar */}
-      <View style={styles.topHeader}>
-        <TouchableOpacity 
-          style={styles.circleBtn} 
+    <Animated.View
+      style={[
+        styles.container,
+        {
+          paddingTop: insets.top + 6,
+          paddingBottom: insets.bottom + 8,
+          transform: [{ translateY: panY }],
+        },
+      ]}
+    >
+      {/* Top Header Bar (Swipe Down Handle) */}
+      <View style={styles.topHeader} {...headerPanResponder.panHandlers}>
+        <TouchableOpacity
+          style={styles.circleBtn}
           onPress={() => navigation.goBack()}
           activeOpacity={0.7}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
           <Ionicons name="chevron-down" size={22} color="#FFFFFF" />
         </TouchableOpacity>
 
-        {/* Center: Drag Pill OR Active Sleep Timer Pill */}
         {timerEndMs || isEndOfTrack ? (
           <TouchableOpacity
             style={styles.sleepTimerHeaderPill}
@@ -262,10 +497,11 @@ export const NowPlayingScreen = () => {
           <View style={styles.dragPill} />
         )}
 
-        <TouchableOpacity 
-          style={styles.circleBtn} 
+        <TouchableOpacity
+          style={styles.circleBtn}
           onPress={() => setShowOptionsSheet(true)}
           activeOpacity={0.7}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
           <Ionicons name="ellipsis-horizontal" size={20} color="#FFFFFF" />
         </TouchableOpacity>
@@ -274,34 +510,71 @@ export const NowPlayingScreen = () => {
       {/* Main Middle Content: Artwork | Lyrics | Queue */}
       <View style={styles.middleContent}>
         {viewMode === 'artwork' ? (
-          <View style={styles.artworkWrapper}>
-            {/* Ambient Mesh Glow Backdrop */}
-            <View style={styles.ambientMeshGlow} />
+          <View style={styles.artworkWrapper} {...artworkPanResponder.panHandlers}>
+            {/* Ambient Mesh Glow Backdrop — pointerEvents none so it never blocks Heart button on Android */}
+            <View style={styles.ambientMeshGlow} pointerEvents="none" />
 
-            <View style={styles.artworkContainer}>
-              <Artwork 
-                key={currentTrack.id} 
-                url={currentTrack.artworkUrl} 
-                size={ARTWORK_SIZE} 
-                style={styles.artwork} 
+            <Animated.View
+              style={[
+                styles.artworkContainer,
+                { transform: [{ translateX: swipeX }] },
+              ]}
+            >
+              <Artwork
+                key={currentTrack.id}
+                url={currentTrack.artworkUrl}
+                size={ARTWORK_SIZE}
+                style={styles.artwork}
               />
-            </View>
+            </Animated.View>
 
             <View style={styles.trackInfoRow}>
               <View style={styles.trackTitleCol}>
                 <Text style={styles.songTitle} numberOfLines={1}>
                   {currentTrack.title}
                 </Text>
-                <Text style={styles.artistName} numberOfLines={1}>
-                  {isResolving ? 'Buffering audio...' : currentTrack.artist}
-                </Text>
+                <TouchableOpacity
+                  onPress={() =>
+                    currentTrack.artist &&
+                    navigateFromModal('Artist', {
+                      artistName: currentTrack.artist,
+                      channelId: currentTrack.channelId,
+                    })
+                  }
+                  disabled={!currentTrack.artist}
+                  activeOpacity={0.7}
+                >
+                  <Text
+                    style={[styles.artistName, playbackError ? { color: '#FF453A' } : null]}
+                    numberOfLines={1}
+                  >
+                    {playerState === 'loading'
+                      ? 'Resolving stream...'
+                      : playerState === 'buffering'
+                      ? 'Buffering audio...'
+                      : playbackError
+                      ? 'Playback error — tap Retry below'
+                      : currentTrack.artist}
+                  </Text>
+                </TouchableOpacity>
                 <View style={styles.badgeRow}>
                   <View style={styles.qualityPill}>
-                    <Ionicons name="musical-notes" size={10} color="#A1A1AA" style={{ marginRight: 4 }} />
+                    <Ionicons
+                      name="musical-notes"
+                      size={10}
+                      color="#A1A1AA"
+                      style={{ marginRight: 4 }}
+                    />
                     <Text style={styles.qualityPillText}>
                       {isCurrentDownloaded
-                        ? 'OFFLINE • 320k'
-                        : `${streamingQuality.toUpperCase()} • ${streamingQuality === 'ultra' ? '320k' : streamingQuality === 'high' ? '256k' : '128k'}`}
+                        ? 'OFFLINE • MP3'
+                        : `${streamingQuality.toUpperCase()} • ${
+                            streamingQuality === 'ultra'
+                              ? '320k'
+                              : streamingQuality === 'high'
+                              ? '256k'
+                              : '128k'
+                          }`}
                     </Text>
                   </View>
                   {equalizerPreset !== 'flat' && (
@@ -312,91 +585,122 @@ export const NowPlayingScreen = () => {
                 </View>
               </View>
 
-              <TouchableOpacity 
-                style={styles.heartBtn} 
+              <TouchableOpacity
+                style={styles.heartBtn}
                 onPress={() => toggleFavorite(currentTrack)}
                 activeOpacity={0.7}
+                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                accessibilityRole="button"
+                accessibilityLabel={isFav ? 'Remove from favorites' : 'Add to favorites'}
               >
-                <Ionicons 
-                  name={isFav ? "heart" : "heart-outline"} 
-                  size={26} 
-                  color={isFav ? "#FF3B30" : "#FFFFFF"} 
+                <Ionicons
+                  name={isFav ? 'heart' : 'heart-outline'}
+                  size={28}
+                  color={isFav ? '#FF3B30' : '#FFFFFF'}
                 />
               </TouchableOpacity>
             </View>
           </View>
         ) : viewMode === 'lyrics' ? (
           <View style={styles.subViewContainer}>
-            {/* Compact Header for Lyrics View */}
             <View style={styles.compactHeader}>
               <Artwork url={currentTrack.artworkUrl} size={44} style={styles.compactArt} />
               <View style={styles.compactTitleCol}>
-                <Text style={styles.compactSongTitle} numberOfLines={1}>{currentTrack.title}</Text>
-                <Text style={styles.compactArtistName} numberOfLines={1}>{currentTrack.artist}</Text>
+                <Text style={styles.compactSongTitle} numberOfLines={1}>
+                  {currentTrack.title}
+                </Text>
+                <Text style={styles.compactArtistName} numberOfLines={1}>
+                  {currentTrack.artist}
+                </Text>
               </View>
-              <TouchableOpacity onPress={() => toggleFavorite(currentTrack)} style={styles.compactHeartBtn}>
-                <Ionicons name={isFav ? "heart" : "heart-outline"} size={22} color={isFav ? "#FF3B30" : "#FFFFFF"} />
+              <TouchableOpacity
+                onPress={() => toggleFavorite(currentTrack)}
+                style={styles.compactHeartBtn}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons
+                  name={isFav ? 'heart' : 'heart-outline'}
+                  size={22}
+                  color={isFav ? '#FF3B30' : '#FFFFFF'}
+                />
               </TouchableOpacity>
             </View>
 
-            {/* Synced Lyrics Scroll Area */}
             <View style={styles.lyricsArea}>
               <LyricsView
                 title={currentTrack.title}
                 artist={currentTrack.artist}
                 duration={duration}
                 currentTimeMs={displayPosition}
-                onSeek={(seekMs) => seek(seekMs)}
+                onSeek={seekMs => seek(seekMs)}
               />
             </View>
           </View>
         ) : (
           <View style={styles.subViewContainer}>
-            {/* Compact Header for Queue View */}
             <View style={styles.compactHeader}>
               <Artwork url={currentTrack.artworkUrl} size={44} style={styles.compactArt} />
               <View style={styles.compactTitleCol}>
-                <Text style={styles.compactSongTitle} numberOfLines={1}>{currentTrack.title}</Text>
-                <Text style={styles.compactArtistName} numberOfLines={1}>{currentTrack.artist}</Text>
+                <Text style={styles.compactSongTitle} numberOfLines={1}>
+                  {currentTrack.title}
+                </Text>
+                <Text style={styles.compactArtistName} numberOfLines={1}>
+                  {currentTrack.artist}
+                </Text>
               </View>
-              <TouchableOpacity onPress={() => toggleFavorite(currentTrack)} style={styles.compactHeartBtn}>
-                <Ionicons name={isFav ? "heart" : "heart-outline"} size={22} color={isFav ? "#FF3B30" : "#FFFFFF"} />
+              <TouchableOpacity
+                onPress={() => toggleFavorite(currentTrack)}
+                style={styles.compactHeartBtn}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons
+                  name={isFav ? 'heart' : 'heart-outline'}
+                  size={22}
+                  color={isFav ? '#FF3B30' : '#FFFFFF'}
+                />
               </TouchableOpacity>
             </View>
 
-            {/* Queue Action Pill Buttons */}
             <View style={styles.queueActionsRow}>
-              <TouchableOpacity 
-                style={[styles.actionPill, shuffleMode && styles.actionPillActive]} 
+              <TouchableOpacity
+                style={[styles.actionPill, shuffleMode && styles.actionPillActive]}
                 onPress={toggleShuffle}
                 activeOpacity={0.7}
               >
-                <Ionicons name="shuffle" size={18} color={shuffleMode ? "#000000" : "#FFFFFF"} />
-              </TouchableOpacity>
-
-              <TouchableOpacity 
-                style={[styles.actionPill, repeatMode !== 'none' && styles.actionPillActive]} 
-                onPress={toggleRepeat}
-                activeOpacity={0.7}
-              >
-                <Ionicons 
-                  name={repeatMode === 'one' ? "repeat-outline" : "repeat"} 
-                  size={18} 
-                  color={repeatMode !== 'none' ? "#000000" : "#FFFFFF"} 
+                <Ionicons
+                  name="shuffle"
+                  size={18}
+                  color={shuffleMode ? '#000000' : '#FFFFFF'}
                 />
               </TouchableOpacity>
 
-              <TouchableOpacity 
-                style={[styles.actionPill, autoplay && styles.actionPillActive]} 
+              <TouchableOpacity
+                style={[styles.actionPill, repeatMode !== 'none' && styles.actionPillActive]}
+                onPress={toggleRepeat}
+                activeOpacity={0.7}
+              >
+                <Ionicons
+                  name={repeatMode === 'one' ? 'repeat-outline' : 'repeat'}
+                  size={18}
+                  color={repeatMode !== 'none' ? '#000000' : '#FFFFFF'}
+                />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.actionPill, autoplay && styles.actionPillActive]}
                 onPress={() => setAutoplay(!autoplay)}
                 activeOpacity={0.7}
               >
-                <Ionicons name="infinite" size={18} color={autoplay ? "#000000" : "#FFFFFF"} />
+                <Ionicons
+                  name="infinite"
+                  size={18}
+                  color={autoplay ? '#000000' : '#FFFFFF'}
+                />
               </TouchableOpacity>
 
-              <TouchableOpacity 
-                style={styles.actionPill} 
-                onPress={() => {}}
+              <TouchableOpacity
+                style={styles.actionPill}
+                onPress={() => setShowOptionsSheet(true)}
                 activeOpacity={0.7}
               >
                 <Ionicons name="options-outline" size={18} color="#FFFFFF" />
@@ -409,10 +713,14 @@ export const NowPlayingScreen = () => {
               </TouchableOpacity>
             </View>
 
-            {/* 6-Second Undo Banner Toast */}
             {undoAction && (
               <View style={styles.undoToast}>
-                <Ionicons name="arrow-undo-circle" size={20} color="#0A84FF" style={{ marginRight: 8 }} />
+                <Ionicons
+                  name="arrow-undo-circle"
+                  size={20}
+                  color="#0A84FF"
+                  style={{ marginRight: 8 }}
+                />
                 <Text style={styles.undoText}>
                   {undoAction.type === 'clear' ? 'Queue cleared' : 'Song removed'}
                 </Text>
@@ -422,59 +730,35 @@ export const NowPlayingScreen = () => {
               </View>
             )}
 
-            {/* Up Next List */}
             <View style={styles.queueSectionHeader}>
-              <Text style={styles.queueSectionTitle}>Up Next</Text>
+              <Text style={styles.queueSectionTitle}>
+                Up Next ({upcomingTracks.length})
+              </Text>
             </View>
 
             <FlatList
               data={upcomingTracks}
               keyExtractor={(item, index) => `${item.id}-${index}`}
+              scrollEnabled={draggingQueueIndex === null}
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.queueListContent}
               renderItem={({ item, index }) => (
-                <View style={styles.queueItemContainer}>
-                  <TouchableOpacity 
-                    style={styles.queueItemRow}
-                    activeOpacity={0.7}
-                    onPress={() => playTrack(item, playbackContext || undefined)}
-                  >
-                    <Artwork url={item.artworkUrl} size={42} style={styles.queueItemArt} />
-                    <View style={styles.queueItemInfo}>
-                      <Text style={styles.queueItemTitle} numberOfLines={1}>{item.title}</Text>
-                      <Text style={styles.queueItemArtist} numberOfLines={1}>{item.artist}</Text>
-                    </View>
-                  </TouchableOpacity>
-
-                  {/* Reorder and Delete Controls */}
-                  <View style={styles.queueItemActions}>
-                    {index > 0 && (
-                      <TouchableOpacity 
-                        onPress={() => handleMoveUp(index)} 
-                        style={styles.queueControlBtn}
-                        hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                      >
-                        <Ionicons name="chevron-up" size={18} color="#8E8E93" />
-                      </TouchableOpacity>
-                    )}
-                    {index < upcomingTracks.length - 1 && (
-                      <TouchableOpacity 
-                        onPress={() => handleMoveDown(index)} 
-                        style={styles.queueControlBtn}
-                        hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                      >
-                        <Ionicons name="chevron-down" size={18} color="#8E8E93" />
-                      </TouchableOpacity>
-                    )}
-                    <TouchableOpacity 
-                      onPress={() => handleRemoveWithUndo(item, index)} 
-                      style={styles.queueControlBtn}
-                      hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                    >
-                      <Ionicons name="close-circle-outline" size={18} color="#FF453A" />
-                    </TouchableOpacity>
-                  </View>
-                </View>
+                <QueueItemRow
+                  item={item}
+                  index={index}
+                  totalCount={upcomingTracks.length}
+                  isDragging={draggingQueueIndex === index}
+                  onPress={() => playTrack(item, playbackContext || undefined)}
+                  onRemove={(idx) => handleRemoveWithUndo(idx)}
+                  onDragStart={(idx) => setDraggingQueueIndex(idx)}
+                  onDragMove={() => {}}
+                  onDragEnd={(fromIdx, toIdx) => {
+                    setDraggingQueueIndex(null);
+                    if (fromIdx !== toIdx) {
+                      reorderQueue(fromIdx, toIdx);
+                    }
+                  }}
+                />
               )}
               ListEmptyComponent={
                 <View style={styles.emptyQueueBox}>
@@ -486,20 +770,30 @@ export const NowPlayingScreen = () => {
         )}
       </View>
 
-      {/* Lower Controls Area: Scrubber, 5 Buttons, Volume, 3 Actions */}
+      {/* Lower Controls Area: Error Banner, Scrubber, 5 Buttons, Volume, 3 Actions */}
       <View style={styles.bottomControlsArea}>
-        {/* Progress Scrubber */}
+        {playbackError && (
+          <View style={styles.errorBanner}>
+            <Ionicons name="alert-circle" size={16} color="#FF453A" style={{ marginRight: 8 }} />
+            <Text style={styles.errorBannerText} numberOfLines={2}>
+              {playbackError}
+            </Text>
+            <TouchableOpacity onPress={retryPlayback} style={styles.errorRetryBtn} activeOpacity={0.8}>
+              <Text style={styles.errorRetryText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
         <View style={styles.scrubberContainer}>
           <Slider
             style={styles.slider}
             minimumValue={0}
             maximumValue={duration > 0 ? duration : 1}
-            value={displayPosition}
-            onValueChange={(val) => {
+            value={Math.min(displayPosition, duration > 0 ? duration : 1)}
+            onValueChange={val => {
               if (!isScrubbing) setIsScrubbing(true);
               setScrubPosition(val);
             }}
-            onSlidingComplete={async (val) => {
+            onSlidingComplete={async val => {
               setScrubPosition(val);
               await seek(val);
               setTimeout(() => {
@@ -512,59 +806,68 @@ export const NowPlayingScreen = () => {
           />
           <View style={styles.timeRow}>
             <Text style={styles.timeLabel}>{formatTime(displayPosition)}</Text>
-            <Text style={styles.timeLabel}>-{formatTime(duration - displayPosition)}</Text>
+            <Text style={styles.timeLabel}>
+              -{formatTime(Math.max(0, duration - displayPosition))}
+            </Text>
           </View>
         </View>
 
-        {/* 5-Button Playback Controls Row */}
         <View style={styles.controlsRow}>
-          <TouchableOpacity 
-            onPress={handleRewind10} 
-            style={styles.controlSubBtn} 
+          <TouchableOpacity
+            onPress={handleRewind10}
+            style={styles.controlSubBtn}
             activeOpacity={0.7}
           >
             <MaterialIcons name="replay-10" size={32} color="#FFFFFF" />
           </TouchableOpacity>
 
-          <TouchableOpacity 
-            onPress={previous} 
-            style={styles.controlSubBtn} 
+          <TouchableOpacity
+            onPress={previous}
+            style={styles.controlSubBtn}
             activeOpacity={0.7}
           >
             <Ionicons name="play-skip-back" size={28} color="#FFFFFF" />
           </TouchableOpacity>
 
-          <TouchableOpacity 
-            style={styles.largePlayBtn} 
-            onPress={isPlaying ? pause : resume} 
+          <TouchableOpacity
+            style={styles.largePlayBtn}
+            onPress={() => {
+              if (playerState === 'error') retryPlayback();
+              else if (isPlaying || isBuffering) pause();
+              else resume();
+            }}
             activeOpacity={0.85}
           >
-            <Ionicons 
-              name={isPlaying ? "pause" : "play"} 
-              size={34} 
-              color="#000000" 
-              style={{ marginLeft: isPlaying ? 0 : 3 }} 
-            />
+            {isBuffering ? (
+              <ActivityIndicator size="small" color="#000000" />
+            ) : (
+              <Ionicons
+                name={playerState === 'error' ? 'refresh' : isPlaying ? 'pause' : 'play'}
+                size={34}
+                color="#000000"
+                style={{ marginLeft: isPlaying || playerState === 'error' ? 0 : 3 }}
+              />
+            )}
           </TouchableOpacity>
 
-          <TouchableOpacity 
-            onPress={next} 
-            style={styles.controlSubBtn} 
+          <TouchableOpacity
+            onPress={next}
+            disabled={!hasNext}
+            style={[styles.controlSubBtn, !hasNext && { opacity: 0.4 }]}
             activeOpacity={0.7}
           >
             <Ionicons name="play-skip-forward" size={28} color="#FFFFFF" />
           </TouchableOpacity>
 
-          <TouchableOpacity 
-            onPress={handleForward10} 
-            style={styles.controlSubBtn} 
+          <TouchableOpacity
+            onPress={handleForward10}
+            style={styles.controlSubBtn}
             activeOpacity={0.7}
           >
             <MaterialIcons name="forward-10" size={32} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
 
-        {/* Volume Slider */}
         <View style={styles.volumeRow}>
           <Ionicons name="volume-low" size={17} color="#71717A" />
           <Slider
@@ -580,37 +883,36 @@ export const NowPlayingScreen = () => {
           <Ionicons name="volume-high" size={17} color="#71717A" />
         </View>
 
-        {/* Bottom 3-Action Row: Lyrics, AirPlay, Queue */}
         <View style={styles.bottomActionsRow}>
-          <TouchableOpacity 
-            style={[styles.actionBtn, viewMode === 'lyrics' && styles.actionBtnActive]} 
+          <TouchableOpacity
+            style={[styles.actionBtn, viewMode === 'lyrics' && styles.actionBtnActive]}
             onPress={() => setViewMode(viewMode === 'lyrics' ? 'artwork' : 'lyrics')}
             activeOpacity={0.7}
           >
-            <Ionicons 
-              name="chatbubble-ellipses" 
-              size={21} 
-              color={viewMode === 'lyrics' ? "#000000" : "#8E8E93"} 
+            <Ionicons
+              name="chatbubble-ellipses"
+              size={21}
+              color={viewMode === 'lyrics' ? '#000000' : '#8E8E93'}
             />
           </TouchableOpacity>
 
-          <TouchableOpacity 
-            style={styles.actionBtn} 
-            onPress={() => {}}
+          <TouchableOpacity
+            style={styles.actionBtn}
+            onPress={() => navigateFromModal('Settings')}
             activeOpacity={0.7}
           >
             <Ionicons name="radio-outline" size={21} color="#8E8E93" />
           </TouchableOpacity>
 
-          <TouchableOpacity 
-            style={[styles.actionBtn, viewMode === 'queue' && styles.actionBtnActive]} 
+          <TouchableOpacity
+            style={[styles.actionBtn, viewMode === 'queue' && styles.actionBtnActive]}
             onPress={() => setViewMode(viewMode === 'queue' ? 'artwork' : 'queue')}
             activeOpacity={0.7}
           >
-            <Ionicons 
-              name="list" 
-              size={23} 
-              color={viewMode === 'queue' ? "#000000" : "#8E8E93"} 
+            <Ionicons
+              name="list"
+              size={23}
+              color={viewMode === 'queue' ? '#000000' : '#8E8E93'}
             />
           </TouchableOpacity>
         </View>
@@ -627,7 +929,7 @@ export const NowPlayingScreen = () => {
         visible={showSleepTimerModal}
         onClose={() => setShowSleepTimerModal(false)}
       />
-    </View>
+    </Animated.View>
   );
 };
 
@@ -638,11 +940,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     justifyContent: 'space-between',
   },
+  retryPillBtn: {
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    borderRadius: 20,
+  },
   topHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     height: 44,
+    zIndex: 20,
   },
   circleBtn: {
     width: 36,
@@ -726,18 +1035,13 @@ const styles = StyleSheet.create({
     height: ARTWORK_SIZE + 40,
     borderRadius: (ARTWORK_SIZE + 40) / 2,
     backgroundColor: 'rgba(124, 92, 252, 0.18)',
-    shadowColor: '#7C5CFC',
-    shadowOffset: { width: 0, height: 16 },
-    shadowOpacity: 0.75,
-    shadowRadius: 40,
-    elevation: 25,
   },
   artworkContainer: {
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 16 },
     shadowOpacity: 0.55,
     shadowRadius: 24,
-    elevation: 20,
+    elevation: 12,
   },
   artwork: {
     borderRadius: 16,
@@ -749,6 +1053,7 @@ const styles = StyleSheet.create({
     width: '100%',
     marginTop: 24,
     paddingHorizontal: 4,
+    zIndex: 10,
   },
   trackTitleCol: {
     flex: 1,
@@ -767,7 +1072,8 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   heartBtn: {
-    padding: 6,
+    padding: 8,
+    zIndex: 15,
   },
   subViewContainer: {
     flex: 1,
@@ -799,7 +1105,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   compactHeartBtn: {
-    padding: 4,
+    padding: 6,
   },
   lyricsArea: {
     flex: 1,
@@ -918,6 +1224,35 @@ const styles = StyleSheet.create({
   bottomControlsArea: {
     width: '100%',
     paddingTop: 8,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 69, 58, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 69, 58, 0.45)',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 8,
+  },
+  errorBannerText: {
+    flex: 1,
+    color: '#FCA5A5',
+    fontSize: 12,
+    fontWeight: '500',
+    marginRight: 8,
+  },
+  errorRetryBtn: {
+    backgroundColor: '#FF453A',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  errorRetryText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
   },
   scrubberContainer: {
     width: '100%',

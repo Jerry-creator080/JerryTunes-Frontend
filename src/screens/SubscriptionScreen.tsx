@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert } from 'react-native';
 import { useTheme } from '../theme/useTheme';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -41,7 +41,11 @@ export const SubscriptionScreen = ({ navigation }: any) => {
       </View>
 
       <View style={{ paddingHorizontal: 24 }}>
-        <TouchableOpacity style={[styles.planCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <TouchableOpacity
+          style={[styles.planCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          onPress={() => Alert.alert('JerryTunes Premium', 'Monthly plan selected ($3.00/mo). All features are currently unlocked in preview mode.')}
+          activeOpacity={0.8}
+        >
           <View>
             <Text style={[styles.planTitle, { color: colors.text }]}>Monthly</Text>
             <Text style={[styles.planPrice, { color: colors.textSecondary }]}>$3.00 / month</Text>
@@ -51,7 +55,11 @@ export const SubscriptionScreen = ({ navigation }: any) => {
           </View>
         </TouchableOpacity>
 
-        <TouchableOpacity style={[styles.planCard, { backgroundColor: colors.surface, borderColor: colors.primary, borderWidth: 2 }]}>
+        <TouchableOpacity
+          style={[styles.planCard, { backgroundColor: colors.surface, borderColor: colors.primary, borderWidth: 2 }]}
+          onPress={() => Alert.alert('JerryTunes Premium', 'Lifetime plan selected ($60.00 once). All features are currently unlocked in preview mode.')}
+          activeOpacity={0.8}
+        >
           <View style={[styles.badge, { backgroundColor: colors.primary }]}>
             <Text style={{ color: '#fff', fontSize: 10, fontWeight: '700' }}>BEST VALUE</Text>
           </View>

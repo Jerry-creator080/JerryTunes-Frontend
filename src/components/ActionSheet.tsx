@@ -6,6 +6,7 @@ interface ActionSheetOption {
   label: string;
   onPress: () => void;
   destructive?: boolean;
+  keepOpen?: boolean;
 }
 
 interface ActionSheetProps {
@@ -35,7 +36,9 @@ export const ActionSheet = ({ visible, title, options, onClose }: ActionSheetPro
                   style={[styles.option, { borderBottomColor: colors.border }]}
                   onPress={() => {
                     option.onPress();
-                    onClose();
+                    if (!option.keepOpen) {
+                      onClose();
+                    }
                   }}
                 >
                   <Text style={[

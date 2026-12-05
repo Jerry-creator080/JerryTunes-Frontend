@@ -1,15 +1,15 @@
 import React, { useRef, useEffect } from 'react';
-import { 
-  View, 
-  Text, 
-  StyleSheet, 
-  TouchableOpacity, 
-  Animated, 
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  Animated,
   PanResponder,
-  Platform 
+  Vibration,
+  Platform,
 } from 'react-native';
 import { useAudio } from '../context/AudioContext';
-import { useAudioPlayerStatus } from 'expo-audio';
 import { Artwork } from './Artwork';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -21,24 +21,42 @@ interface MiniPlayerProps {
 }
 
 export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
-  const { currentTrack, pause, resume, player, isResolving, next, previous } = useAudio();
-  const status = useAudioPlayerStatus(player);
-  const isPlaying = status.playing;
+  const {
+    currentTrack,
+    pause,
+    resume,
+    retryPlayback,
+    playerState,
+    isPlaying,
+    isBuffering,
+    hasNext,
+    hasPrevious,
+    playbackError,
+    next,
+    previous,
+  } = useAudio();
 
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const { getGlassStyle, isDark } = useTheme();
 
-  // Swipe animation values
   const panX = useRef(new Animated.Value(0)).current;
-  const contentOpacity = useRef(new Animated.Value(1)).current;
-
-  // Buffering ring spin animation
   const spinAnim = useRef(new Animated.Value(0)).current;
+  const nextRef = useRef(next);
+  const prevRef = useRef(previous);
+  const hasNextRef = useRef(hasNext);
+  const hasPrevRef = useRef(hasPrevious);
+
+  useEffect(() => {
+    nextRef.current = next;
+    prevRef.current = previous;
+    hasNextRef.current = hasNext;
+    hasPrevRef.current = hasPrevious;
+  }, [next, previous, hasNext, hasPrevious]);
 
   useEffect(() => {
     let loop: Animated.CompositeAnimation | null = null;
-    if (isResolving) {
+    if (isBuffering) {
       loop = Animated.loop(
         Animated.timing(spinAnim, {
           toValue: 1,
@@ -53,37 +71,51 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
     return () => {
       if (loop) loop.stop();
     };
-  }, [isResolving, spinAnim]);
+  }, [isBuffering, spinAnim]);
 
   const spin = spinAnim.interpolate({
     inputRange: [0, 1],
     outputRange: ['0deg', '360deg'],
   });
 
-  // PanResponder to handle horizontal swipe gestures on MiniPlayer
   const panResponder = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_, gestureState) => {
-        return Math.abs(gestureState.dx) > 10 && Math.abs(gestureState.dx) > Math.abs(gestureState.dy);
+        return (
+          Math.abs(gestureState.dx) > 14 &&
+          Math.abs(gestureState.dx) > Math.abs(gestureState.dy) * 1.4
+        );
+      },
+      onMoveShouldSetPanResponderCapture: (_, gestureState) => {
+        return (
+          Math.abs(gestureState.dx) > 16 &&
+          Math.abs(gestureState.dx) > Math.abs(gestureState.dy) * 1.5
+        );
       },
       onPanResponderMove: (_, gestureState) => {
         const limit = 80;
         const dx = gestureState.dx;
-        const damped = Math.abs(dx) < limit 
-          ? dx 
-          : (dx > 0 ? 1 : -1) * (limit + (Math.abs(dx) - limit) * 0.3);
+        const canMove = (dx < 0 && hasNextRef.current) || (dx > 0 && true);
+        const factor = canMove ? 1 : 0.35;
+        const damped =
+          Math.abs(dx) < limit
+            ? dx * factor
+            : (dx > 0 ? 1 : -1) * (limit + (Math.abs(dx) - limit) * 0.25) * factor;
         panX.setValue(damped);
       },
       onPanResponderRelease: (_, gestureState) => {
-        const threshold = 55;
-        if (gestureState.dx < -threshold) {
-          // Swipe Left -> Skip to Next
+        const threshold = 52;
+        const swipeLeft = gestureState.dx < -threshold || gestureState.vx < -0.55;
+        const swipeRight = gestureState.dx > threshold || gestureState.vx > 0.55;
+
+        if (swipeLeft && hasNextRef.current) {
+          if (Platform.OS !== 'web') Vibration.vibrate(10);
           Animated.timing(panX, {
             toValue: -200,
-            duration: 140,
+            duration: 130,
             useNativeDriver: true,
           }).start(() => {
-            next();
+            nextRef.current();
             panX.setValue(120);
             Animated.spring(panX, {
               toValue: 0,
@@ -92,14 +124,14 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
               useNativeDriver: true,
             }).start();
           });
-        } else if (gestureState.dx > threshold) {
-          // Swipe Right -> Skip to Previous
+        } else if (swipeRight) {
+          if (Platform.OS !== 'web') Vibration.vibrate(10);
           Animated.timing(panX, {
             toValue: 200,
-            duration: 140,
+            duration: 130,
             useNativeDriver: true,
           }).start(() => {
-            previous();
+            prevRef.current();
             panX.setValue(-120);
             Animated.spring(panX, {
               toValue: 0,
@@ -109,7 +141,6 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
             }).start();
           });
         } else {
-          // Spring back to center
           Animated.spring(panX, {
             toValue: 0,
             tension: 90,
@@ -117,6 +148,14 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
             useNativeDriver: true,
           }).start();
         }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(panX, {
+          toValue: 0,
+          tension: 90,
+          friction: 8,
+          useNativeDriver: true,
+        }).start();
       },
     })
   ).current;
@@ -129,15 +168,33 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
     } else {
       try {
         navigation.navigate('NowPlaying');
-      } catch (e) {
+      } catch {
         // Fallback
       }
     }
   };
 
-  // Tab bar height is 52 + insets.bottom; float 8px above it
+  const handlePlayPausePress = () => {
+    if (playerState === 'error') {
+      retryPlayback();
+    } else if (isPlaying || isBuffering) {
+      pause();
+    } else {
+      resume();
+    }
+  };
+
   const bottomOffset = 52 + (insets.bottom > 0 ? insets.bottom : 6) + 8;
   const glass = getGlassStyle('bar');
+
+  const subtitleText =
+    playerState === 'loading'
+      ? 'Resolving stream...'
+      : playerState === 'buffering'
+      ? 'Buffering audio...'
+      : playbackError
+      ? 'Playback error — tap Play to retry'
+      : currentTrack.artist;
 
   return (
     <View
@@ -146,33 +203,29 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
         {
           bottom: bottomOffset,
           backgroundColor: glass.backgroundColor,
-          borderColor: glass.borderColor,
+          borderColor: playbackError ? 'rgba(255, 69, 58, 0.55)' : glass.borderColor,
           borderWidth: glass.borderWidth,
           shadowColor: glass.shadowColor,
           shadowOffset: glass.shadowOffset,
           shadowOpacity: glass.shadowOpacity,
           shadowRadius: glass.shadowRadius,
           elevation: glass.elevation,
-        }
+        },
       ]}
     >
       {/* Draggable Music Info Area */}
-      <View 
-        style={styles.touchArea} 
-        {...panResponder.panHandlers}
-      >
+      <View style={styles.touchArea} {...panResponder.panHandlers}>
         <TouchableOpacity
           style={styles.innerRow}
           activeOpacity={0.9}
           onPress={handleOpenNowPlaying}
         >
-          <Animated.View 
+          <Animated.View
             style={[
               styles.slidingContent,
               {
                 transform: [{ translateX: panX }],
-                opacity: contentOpacity,
-              }
+              },
             ]}
           >
             <Artwork
@@ -183,17 +236,26 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
             />
 
             <View style={styles.info}>
-              <Text 
-                style={[styles.title, { color: isDark ? '#FFFFFF' : '#1C1C1E' }]} 
+              <Text
+                style={[styles.title, { color: isDark ? '#FFFFFF' : '#1C1C1E' }]}
                 numberOfLines={1}
               >
                 {currentTrack.title}
               </Text>
-              <Text 
-                style={[styles.artist, { color: isDark ? '#A1A1AA' : '#636366' }]} 
+              <Text
+                style={[
+                  styles.artist,
+                  {
+                    color: playbackError
+                      ? '#FF453A'
+                      : isDark
+                      ? '#A1A1AA'
+                      : '#636366',
+                  },
+                ]}
                 numberOfLines={1}
               >
-                {isResolving ? 'Buffering audio...' : currentTrack.artist}
+                {subtitleText}
               </Text>
             </View>
           </Animated.View>
@@ -202,12 +264,12 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
 
       {/* 3-Button Controls Row: Previous + Play/Pause + Next */}
       <View style={styles.controls}>
-        {/* Previous Track Button */}
         <TouchableOpacity
           onPress={() => previous()}
           style={styles.iconButton}
           activeOpacity={0.7}
           hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+          accessibilityLabel="Previous track"
         >
           <Ionicons
             name="play-back"
@@ -216,33 +278,31 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
           />
         </TouchableOpacity>
 
-        {/* Buffering Ring & Play/Pause Button */}
         <TouchableOpacity
-          onPress={() => {
-            if (isPlaying) pause();
-            else resume();
-          }}
+          onPress={handlePlayPausePress}
           style={styles.playPauseBtn}
           activeOpacity={0.7}
           hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+          accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
         >
-          {isResolving && (
+          {isBuffering && (
             <Animated.View style={[styles.bufferingRing, { transform: [{ rotate: spin }] }]} />
           )}
           <Ionicons
-            name={isPlaying ? 'pause' : 'play'}
-            size={isResolving ? 16 : 21}
-            color={isDark ? '#FFFFFF' : '#1C1C1E'}
-            style={{ marginLeft: isPlaying ? 0 : 2 }}
+            name={playerState === 'error' ? 'refresh' : isPlaying ? 'pause' : 'play'}
+            size={isBuffering ? 16 : 21}
+            color={playbackError ? '#FF453A' : isDark ? '#FFFFFF' : '#1C1C1E'}
+            style={{ marginLeft: isPlaying || playerState === 'error' ? 0 : 2 }}
           />
         </TouchableOpacity>
 
-        {/* Next Track Button */}
         <TouchableOpacity
           onPress={() => next()}
-          style={styles.iconButton}
+          style={[styles.iconButton, !hasNext && { opacity: 0.4 }]}
+          disabled={!hasNext}
           activeOpacity={0.7}
           hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+          accessibilityLabel="Next track"
         >
           <Ionicons
             name="play-forward"

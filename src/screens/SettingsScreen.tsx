@@ -9,6 +9,7 @@ import {
   Alert,
   Linking,
   Platform,
+  Share,
 } from 'react-native';
 import Slider from '@react-native-community/slider';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,6 +17,7 @@ import { useThemeContext, ThemeStyle } from '../context/ThemeContext';
 import { useTheme } from '../theme/useTheme';
 import { useSleepTimer } from '../context/SleepTimerContext';
 import { useOffline } from '../context/OfflineContext';
+import { useLibrary } from '../context/LibraryContext';
 import { useAudioSettings, AudioQuality, EqualizerPreset } from '../context/AudioSettingsContext';
 import { Ionicons } from '@expo/vector-icons';
 import { ActionSheet } from '../components/ActionSheet';
@@ -39,7 +41,8 @@ export const SettingsScreen = () => {
   const navigation = useNavigation<any>();
 
   const { remainingMinutes, isEndOfTrack, timerEndMs } = useSleepTimer();
-  const { isOfflineOnly, setOfflineOnly } = useOffline();
+  const { isOfflineOnly, setOfflineOnly, offlineTracks, downloadedAlbums } = useOffline();
+  const { favorites, playlists } = useLibrary();
   const {
     streamingQuality,
     downloadQuality,
@@ -118,12 +121,33 @@ export const SettingsScreen = () => {
     { label: "Classical / Orchestral 🎻 (Dynamic Range)", onPress: () => setEqualizerPreset('classical') },
   ];
 
-  const handleShare = () => {
+  const handleShare = async () => {
     if (Platform.OS === 'web') {
       window.alert("Share JerryTunes: https://jerrytunes.app");
     } else {
-      Alert.alert("Share JerryTunes", "Invite your friends to experience JerryTunes!");
+      try {
+        await Share.share({
+          message: 'Check out JerryTunes — stream & download your favorite music!',
+          title: 'JerryTunes',
+        });
+      } catch (e) {
+        // Ignored
+      }
     }
+  };
+
+  const handleBackupSummary = () => {
+    const summary = `Favorites: ${favorites.length} songs\nPlaylists: ${playlists.length}\nOffline Tracks: ${offlineTracks.length}\nDownloaded Albums: ${downloadedAlbums.length}`;
+    Alert.alert('Local Library Backup', summary, [
+      { text: 'OK', style: 'cancel' },
+      {
+        text: 'Export JSON',
+        onPress: () => {
+          const payload = JSON.stringify({ favorites, playlists }, null, 2);
+          Share.share({ message: payload, title: 'JerryTunes Library Backup' }).catch(() => {});
+        },
+      },
+    ]);
   };
 
   const handleRate = () => {
@@ -135,7 +159,9 @@ export const SettingsScreen = () => {
   };
 
   const handleFeedback = () => {
-    Linking.openURL('mailto:support@jerrytunes.app');
+    Linking.openURL('mailto:support@jerrytunes.app').catch(() => {
+      Alert.alert('Support', 'Contact us at support@jerrytunes.app');
+    });
   };
 
   const getSleepTimerSummary = () => {
@@ -420,8 +446,8 @@ export const SettingsScreen = () => {
           {renderRow(
             'cloud-upload-outline',
             'Backup & Restore',
-            'Cloud sync ready',
-            () => Alert.alert("Backup & Restore", "Your local playlists and favorites are safely backed up in device storage.")
+            `${favorites.length} favorites • ${playlists.length} playlists`,
+            handleBackupSummary
           )}
           {renderRow(
             'star-outline',
@@ -440,7 +466,7 @@ export const SettingsScreen = () => {
           {renderRow('mail-outline', 'Help & Feedback', undefined, handleFeedback)}
         </View>
 
-        <Text style={[styles.version, { color: colors.textSecondary }]}>JerryTunes v2.0 (Build 58.0.25)</Text>
+        <Text style={[styles.version, { color: colors.textSecondary }]}>JerryTunes v1.0.0 (Expo SDK 58)</Text>
       </ScrollView>
 
       {/* Modals & Action Sheets */}
