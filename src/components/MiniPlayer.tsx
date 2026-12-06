@@ -14,8 +14,10 @@ import { Artwork } from './Artwork';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import { useTheme } from '../theme/useTheme';
 import { BrandGradient } from './BrandGradient';
+import { getMiniPlayerBottomOffset } from '../navigation/MainNavigator';
 
 interface MiniPlayerProps {
   navigationRef?: any;
@@ -41,7 +43,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
 
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
-  const { getGlassStyle, isDark, colors, palette } = useTheme();
+  const { getGlassStyle, isDark, colors, palette, typography } = useTheme();
 
   const panX = useRef(new Animated.Value(0)).current;
   const spinAnim = useRef(new Animated.Value(0)).current;
@@ -112,7 +114,9 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
         const swipeRight = gestureState.dx > threshold || gestureState.vx > 0.55;
 
         if (swipeLeft && hasNextRef.current) {
-          if (Platform.OS !== 'web') Vibration.vibrate(10);
+          if (Platform.OS !== 'web') {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => Vibration.vibrate(10));
+          }
           Animated.timing(panX, {
             toValue: -200,
             duration: 130,
@@ -128,7 +132,9 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
             }).start();
           });
         } else if (swipeRight) {
-          if (Platform.OS !== 'web') Vibration.vibrate(10);
+          if (Platform.OS !== 'web') {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => Vibration.vibrate(10));
+          }
           Animated.timing(panX, {
             toValue: 200,
             duration: 130,
@@ -178,6 +184,9 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
   };
 
   const handlePlayPausePress = () => {
+    if (Platform.OS !== 'web') {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    }
     if (playerState === 'error') {
       retryPlayback();
     } else if (isPlaying || isBuffering) {
@@ -187,7 +196,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
     }
   };
 
-  const bottomOffset = 58 + (insets.bottom > 0 ? insets.bottom : 6) + 8;
+  const bottomOffset = getMiniPlayerBottomOffset(insets.bottom);
   const glass = getGlassStyle('bar');
   const progressRatio =
     durationMs > 0 ? Math.max(0, Math.min(1, currentTimeMs / durationMs)) : 0;
@@ -236,13 +245,13 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
             <Artwork
               key={currentTrack.id}
               url={currentTrack.artworkUrl}
-              size={42}
+              size={44}
               style={styles.artwork}
             />
 
             <View style={styles.info}>
               <Text
-                style={[styles.title, { color: colors.text }]}
+                style={[styles.title, { color: colors.text, fontFamily: typography.families.bold }]}
                 numberOfLines={1}
               >
                 {currentTrack.title}
@@ -252,6 +261,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
                   styles.artist,
                   {
                     color: playbackError ? colors.danger : colors.textSecondary,
+                    fontFamily: typography.families.medium,
                   },
                 ]}
                 numberOfLines={1}
@@ -272,17 +282,13 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
           hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
           accessibilityLabel="Previous track"
         >
-          <Ionicons
-            name="play-back"
-            size={18}
-            color={colors.text}
-          />
+          <Ionicons name="play-back" size={18} color={colors.text} />
         </TouchableOpacity>
 
         <TouchableOpacity
           onPress={handlePlayPausePress}
           style={[styles.playPauseBtn, { backgroundColor: colors.primarySurface }]}
-          activeOpacity={0.7}
+          activeOpacity={0.75}
           hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
           accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
         >
@@ -291,8 +297,8 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
               style={[
                 styles.bufferingRing,
                 {
-                  borderTopColor: palette.brandElectricViolet,
-                  borderRightColor: palette.brandSoftLavender,
+                  borderTopColor: palette.brandPinkStart,
+                  borderRightColor: palette.brandPinkEnd,
                   transform: [{ rotate: spin }],
                 },
               ]}
@@ -300,13 +306,13 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
           )}
           <Ionicons
             name={playerState === 'error' ? 'refresh' : isPlaying ? 'pause' : 'play'}
-            size={isBuffering ? 16 : 20}
+            size={isBuffering ? 16 : 19}
             color={
               playbackError
                 ? colors.danger
                 : isDark
-                ? palette.brandSoftLavender
-                : palette.brandRoyalPurple
+                ? palette.brandRoseSoft
+                : palette.brandMagentaDeep
             }
             style={{ marginLeft: isPlaying || playerState === 'error' ? 0 : 2 }}
           />
@@ -320,11 +326,7 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
           hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
           accessibilityLabel="Next track"
         >
-          <Ionicons
-            name="play-forward"
-            size={18}
-            color={colors.text}
-          />
+          <Ionicons name="play-forward" size={18} color={colors.text} />
         </TouchableOpacity>
       </View>
 
@@ -339,14 +341,14 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({ navigationRef }) => {
 const styles = StyleSheet.create({
   floatingCard: {
     position: 'absolute',
-    left: 12,
-    right: 12,
-    height: 58,
-    borderRadius: 16,
+    left: 14,
+    right: 14,
+    height: 62,
+    borderRadius: 22,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 8,
-    paddingRight: 6,
+    paddingLeft: 9,
+    paddingRight: 8,
     zIndex: 9999,
     overflow: 'hidden',
   },
@@ -365,43 +367,43 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   artwork: {
-    borderRadius: 9,
+    borderRadius: 12,
   },
   info: {
     flex: 1,
-    marginLeft: 10,
+    marginLeft: 11,
     marginRight: 6,
     justifyContent: 'center',
   },
   title: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '700',
-    letterSpacing: -0.2,
+    letterSpacing: -0.25,
   },
   artist: {
-    fontSize: 11,
+    fontSize: 11.5,
     marginTop: 2,
     fontWeight: '500',
   },
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingRight: 4,
+    gap: 3,
+    paddingRight: 2,
   },
   playPauseBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
   },
   bufferingRing: {
     position: 'absolute',
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     borderWidth: 2,
     borderColor: 'transparent',
   },

@@ -1,7 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
-  FlatList,
   StyleSheet,
   ActivityIndicator,
   Text,
@@ -10,11 +9,15 @@ import {
   ScrollView,
   Dimensions,
   Keyboard,
+  NativeSyntheticEvent,
+  NativeScrollEvent,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAudio } from '../context/AudioContext';
 import { useOffline } from '../context/OfflineContext';
 import { useHistory } from '../context/HistoryContext';
+import { useUserPreferences } from '../context/UserPreferencesContext';
+import { useTabInteraction } from '../context/TabInteractionContext';
 import { TrackOptionsSheet } from '../components/TrackOptionsSheet';
 import { Artwork } from '../components/Artwork';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,36 +26,59 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme/useTheme';
 import { palette } from '../theme/colors';
 import { BrandGradient } from '../components/BrandGradient';
-import { API_URL, fetchWithTimeout, parseApiError } from '../config/api';
+import { getMiniPlayerBottomOffset } from '../navigation/MainNavigator';
+import {
+  searchMusicTracks,
+  searchAlbums,
+  searchArtists,
+  searchPlaylists,
+  SearchTrackItem,
+  SearchAlbumItem,
+  SearchArtistItem,
+  SearchPlaylistItem,
+} from '../services/searchService';
 
-const { width } = Dimensions.get('window');
-const TILE_WIDTH = (width - 44) / 2;
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const TILE_WIDTH = (SCREEN_WIDTH - 44) / 2;
+
+type SearchCategory = 'All' | 'Songs' | 'Albums' | 'Artists' | 'Playlists';
+const CATEGORIES: SearchCategory[] = ['All', 'Songs', 'Albums', 'Artists', 'Playlists'];
 
 const GENRE_TILES = [
-  { id: 'g1', title: 'New releases', bg: palette.genreTileColors[0] },
-  { id: 'g2', title: 'Charts', bg: palette.genreTileColors[1] },
-  { id: 'g3', title: 'Moods & genres', bg: palette.genreTileColors[2] },
-  { id: 'g4', title: 'Chill', bg: palette.genreTileColors[3] },
-  { id: 'g5', title: 'Focus & Study', bg: palette.genreTileColors[4] },
-  { id: 'g6', title: 'Energize', bg: palette.genreTileColors[5] },
+  { id: 'g1', title: 'New releases', query: 'new music releases songs', icon: 'sparkles' as const, bg: palette.genreTileColors[0] },
+  { id: 'g2', title: 'Charts', query: 'top hit songs music chart', icon: 'trending-up' as const, bg: palette.genreTileColors[1] },
+  { id: 'g3', title: 'Chill', query: 'chill lofi acoustic music songs', icon: 'moon' as const, bg: palette.genreTileColors[3] },
+  { id: 'g4', title: 'Focus & Study', query: 'instrumental focus study music', icon: 'headset' as const, bg: palette.genreTileColors[4] },
+  { id: 'g5', title: 'Energize', query: 'upbeat workout pop hip hop songs', icon: 'flash' as const, bg: palette.genreTileColors[5] },
+  { id: 'g6', title: 'Acoustic', query: 'acoustic unplugged songs', icon: 'musical-notes' as const, bg: palette.genreTileColors[2] },
 ];
 
-const TRENDING_SUGGESTIONS = [
-  'Kaavish',
-  'The Weeknd',
-  'Taylor Swift',
-  'Arijit Singh',
-  'Coldplay',
-  'Drake',
-  'Talha Anjum',
-  'Coke Studio'
-];
+interface CachedCategoryBundle {
+  tracks: SearchTrackItem[];
+  albums: SearchAlbumItem[];
+  artists: SearchArtistItem[];
+  playlists: SearchPlaylistItem[];
+  loadedAll: boolean;
+  loadedAlbums: boolean;
+  loadedArtists: boolean;
+  loadedPlaylists: boolean;
+}
+
+const emptyBundle = (): CachedCategoryBundle => ({
+  tracks: [],
+  albums: [],
+  artists: [],
+  playlists: [],
+  loadedAll: false,
+  loadedAlbums: false,
+  loadedArtists: false,
+  loadedPlaylists: false,
+});
 
 export const SearchScreen = () => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [results, setResults] = useState<any[]>([]);
-  const [matchedAlbums, setMatchedAlbums] = useState<any[]>([]);
-  const [activeFilter, setActiveFilter] = useState<'All' | 'Songs' | 'Albums' | 'Artists' | 'Playlists'>('All');
+  const [bundle, setBundle] = useState<CachedCategoryBundle>(emptyBundle);
+  const [activeFilter, setActiveFilter] = useState<SearchCategory>('All');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
@@ -61,178 +87,293 @@ export const SearchScreen = () => {
   const { playTrack, currentTrack, isPlaying, isBuffering, pause, resume } = useAudio();
   const { isOfflineOnly, offlineTracks, downloadedAlbums, offlineMetadata } = useOffline();
   const { history } = useHistory();
-  const { colors, palette, isDark } = useTheme();
+  const { country } = useUserPreferences();
+  const { registerSearchRetapHandler } = useTabInteraction();
+  const { colors, palette: themePalette, typography, isDark } = useTheme();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
-  const searchTimeoutRef = useRef<any>(null);
+
+  const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
+  const loadedQueryKeyRef = useRef<string>('');
+  const queryCacheRef = useRef<Map<string, CachedCategoryBundle>>(new Map());
+
   const inputRef = useRef<any>(null);
+  const pagerRef = useRef<any>(null);
+  const idleScrollRef = useRef<any>(null);
+  const pageScrollRefs = useRef<Record<string, any>>({});
+  const scrollOffsetsRef = useRef<Record<string, number>>({});
+  const returningFromDetailRef = useRef(false);
+  const activeFilterRef = useRef<SearchCategory>('All');
+  const searchQueryRef = useRef('');
 
   useEffect(() => {
-    const loadHistory = async () => {
-      try {
-        const stored = await AsyncStorage.getItem('@Koda_search_history');
+    activeFilterRef.current = activeFilter;
+  }, [activeFilter]);
+
+  useEffect(() => {
+    searchQueryRef.current = searchQuery;
+  }, [searchQuery]);
+
+  useEffect(() => {
+    AsyncStorage.getItem('@Koda_search_history')
+      .then((stored) => {
         if (stored) {
-          setSearchHistory(JSON.parse(stored));
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) setSearchHistory(parsed);
         }
-      } catch (e) {
-        // Ignored
-      }
+      })
+      .catch(() => {});
+
+    return () => {
+      if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
+      searchAbortRef.current?.abort();
     };
-    loadHistory();
   }, []);
 
-  const saveHistory = async (newHistory: string[]) => {
-    try {
-      setSearchHistory(newHistory);
-      await AsyncStorage.setItem('@Koda_search_history', JSON.stringify(newHistory));
-    } catch (e) {
-      // Ignored
+  const focusSearchInput = useCallback(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    // On Android, briefly blurring an already-focused input guarantees the IME re-opens
+    if (input.isFocused?.()) {
+      input.blur();
+      setTimeout(() => {
+        inputRef.current?.focus();
+      }, 45);
+    } else {
+      setTimeout(() => {
+        inputRef.current?.focus();
+      }, 45);
     }
-  };
+  }, []);
 
-  // Perform search (online or local offline)
-  const executeSearch = async (text: string, filterOverride?: 'All' | 'Songs' | 'Albums' | 'Artists' | 'Playlists') => {
-    const query = text.trim();
-    if (!query) {
-      if (searchAbortRef.current) searchAbortRef.current.abort();
-      setResults([]);
-      setMatchedAlbums([]);
-      setLoading(false);
-      return;
-    }
-
-    if (searchAbortRef.current) {
-      searchAbortRef.current.abort();
-    }
-    const controller = new AbortController();
-    searchAbortRef.current = controller;
-
-    setLoading(true);
-    setError(null);
-
-    // If Offline Mode is active, perform ultra-fast instant local search
-    if (isOfflineOnly) {
-      const qLower = query.toLowerCase();
-      const resolvedOffline = offlineTracks.map(ot => {
-        return offlineMetadata[ot.id] ||
-               history.find(h => h.id === ot.id) ||
-               { id: ot.id, title: `Track ${ot.id}`, artist: 'Offline Track', duration: '' };
-      });
-
-      const matchedSongs = resolvedOffline.filter(
-        t => t.title?.toLowerCase().includes(qLower) || t.artist?.toLowerCase().includes(qLower)
-      );
-      const matchedLocalAlbums = downloadedAlbums.filter(
-        a => a.title?.toLowerCase().includes(qLower) || a.artist?.toLowerCase().includes(qLower)
-      );
-
-      setResults(matchedSongs);
-      setMatchedAlbums(matchedLocalAlbums);
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const filter = filterOverride || activeFilter;
-      let endpoint = `${API_URL}/api/search?q=${encodeURIComponent(query)}`;
-      if (filter === 'Playlists') {
-        endpoint = `${API_URL}/api/search/playlists?q=${encodeURIComponent(query)}`;
-      } else if (filter === 'Albums') {
-        endpoint = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=album&limit=15`;
-      }
-
-      // In "All" filter, fetch albums in parallel to populate the direct albums section
-      if (filter === 'All') {
-        const itunesAlbumsPromise = fetchWithTimeout(
-          `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=album&limit=6`,
-          { timeout: 8000, signal: controller.signal }
-        )
-          .then(r => r.json())
-          .then(data => {
-            if (data.results) {
-              return data.results.map((item: any) => ({
-                id: String(item.collectionId),
-                title: item.collectionName,
-                artist: item.artistName,
-                artworkUrl: (item.artworkUrl100 || '').replace('100x100bb', '600x600bb'),
-                releaseYear: item.releaseDate ? new Date(item.releaseDate).getFullYear().toString() : '2024',
-                trackCount: item.trackCount || 1,
-                type: 'Album'
-              }));
-            }
-            return [];
-          })
-          .catch(() => []);
-
-        const [mainRes, albData] = await Promise.all([
-          fetchWithTimeout(endpoint, { timeout: 12000, signal: controller.signal }),
-          itunesAlbumsPromise
-        ]);
-
-        if (controller.signal.aborted) return;
-        setMatchedAlbums(albData);
-
-        if (mainRes.ok) {
-          const data = await mainRes.json();
-          if (controller.signal.aborted) return;
-          setResults(Array.isArray(data) ? data : []);
-          const updated = [query, ...searchHistory.filter(q => q.toLowerCase() !== query.toLowerCase())].slice(0, 10);
-          saveHistory(updated);
-        } else {
-          setError(await parseApiError(mainRes, 'Failed to fetch search results'));
-        }
+  // Second-tap on bottom Search tab: scroll to top, focus search input, open keyboard
+  useEffect(() => {
+    return registerSearchRetapHandler(() => {
+      if (searchQueryRef.current.trim().length === 0) {
+        idleScrollRef.current?.scrollTo({ y: 0, animated: true });
       } else {
-        const res = await fetchWithTimeout(endpoint, { timeout: 12000, signal: controller.signal });
-        if (controller.signal.aborted) return;
-        if (res.ok) {
-          const data = await res.json();
-          if (controller.signal.aborted) return;
-          if (filter === 'Albums' && data.results) {
-            const formatted = data.results.map((item: any) => ({
-              id: String(item.collectionId),
-              title: item.collectionName,
-              artist: item.artistName,
-              artworkUrl: (item.artworkUrl100 || '').replace('100x100bb', '600x600bb'),
-              releaseYear: item.releaseDate ? new Date(item.releaseDate).getFullYear().toString() : '2024',
-              trackCount: item.trackCount || 1,
-              type: 'Album'
-            }));
-            setResults(formatted);
-          } else {
-            setResults(Array.isArray(data) ? data : []);
-          }
-          const updated = [query, ...searchHistory.filter(q => q.toLowerCase() !== query.toLowerCase())].slice(0, 10);
-          saveHistory(updated);
-        } else {
-          setError(await parseApiError(res, 'Failed to fetch search results'));
+        pageScrollRefs.current[activeFilterRef.current]?.scrollTo({ y: 0, animated: true });
+      }
+      focusSearchInput();
+    });
+  }, [registerSearchRetapHandler, focusSearchInput]);
+
+  // Smart back navigation: returning from a search result detail restores scroll + focuses input
+  useEffect(() => {
+    const unsub = navigation.addListener('focus', () => {
+      if (returningFromDetailRef.current) {
+        returningFromDetailRef.current = false;
+        const cat = activeFilterRef.current;
+        const savedY = scrollOffsetsRef.current[cat] || 0;
+        const idx = CATEGORIES.indexOf(cat);
+        if (idx >= 0) {
+          pagerRef.current?.scrollTo({ x: idx * SCREEN_WIDTH, animated: false });
+        }
+        setTimeout(() => {
+          pageScrollRefs.current[cat]?.scrollTo({ y: savedY, animated: false });
+          focusSearchInput();
+        }, 90);
+      }
+    });
+    return unsub;
+  }, [navigation, focusSearchInput]);
+
+  const saveHistory = useCallback((newHistory: string[]) => {
+    setSearchHistory(newHistory);
+    AsyncStorage.setItem('@Koda_search_history', JSON.stringify(newHistory)).catch(() => {});
+  }, []);
+
+  const updateQueryBundle = useCallback((queryKey: string, nextBundle: CachedCategoryBundle) => {
+    if (queryCacheRef.current.size >= 30) {
+      const oldest = queryCacheRef.current.keys().next().value;
+      if (oldest) queryCacheRef.current.delete(oldest);
+    }
+    queryCacheRef.current.set(queryKey, nextBundle);
+    setBundle(nextBundle);
+  }, []);
+
+  const executeSearch = useCallback(
+    async (text: string, filterOverride?: SearchCategory, saveToHist: boolean = false) => {
+      const query = text.trim();
+      const filter = filterOverride || activeFilterRef.current;
+      const countryCode = country?.code || 'US';
+
+      if (!query) {
+        searchAbortRef.current?.abort();
+        loadedQueryKeyRef.current = '';
+        setBundle(emptyBundle());
+        setLoading(false);
+        setError(null);
+        return;
+      }
+
+      if (isOfflineOnly) {
+        const qLower = query.toLowerCase();
+        const resolvedOffline = offlineTracks.map((ot) => {
+          return (
+            offlineMetadata[ot.id] ||
+            history.find((h) => h.id === ot.id) || {
+              id: ot.id,
+              title: `Track ${ot.id}`,
+              artist: 'Offline Track',
+              duration: '',
+              artworkUrl: '',
+            }
+          );
+        });
+
+        const matchedSongs = resolvedOffline.filter(
+          (t) => t.title?.toLowerCase().includes(qLower) || t.artist?.toLowerCase().includes(qLower)
+        );
+        const matchedLocalAlbums = downloadedAlbums.filter(
+          (a) => a.title?.toLowerCase().includes(qLower) || a.artist?.toLowerCase().includes(qLower)
+        );
+
+        setBundle({
+          tracks: matchedSongs as any,
+          albums: matchedLocalAlbums as any,
+          artists: [],
+          playlists: [],
+          loadedAll: true,
+          loadedAlbums: true,
+          loadedArtists: true,
+          loadedPlaylists: true,
+        });
+        setLoading(false);
+        setError(null);
+        return;
+      }
+
+      const queryKey = `${countryCode}:${query.toLowerCase()}`;
+      const existingCached = queryCacheRef.current.get(queryKey) || emptyBundle();
+
+      // If this category for this query is already cached, render immediately with zero network call
+      if (
+        (filter === 'All' && existingCached.loadedAll) ||
+        (filter === 'Songs' && existingCached.loadedAll) ||
+        (filter === 'Albums' && existingCached.loadedAlbums) ||
+        (filter === 'Artists' && existingCached.loadedArtists) ||
+        (filter === 'Playlists' && existingCached.loadedPlaylists)
+      ) {
+        loadedQueryKeyRef.current = queryKey;
+        setBundle(existingCached);
+        setLoading(false);
+        setError(null);
+        return;
+      }
+
+      searchAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      const seq = ++requestSeqRef.current;
+
+      setLoading(true);
+      setError(null);
+
+      try {
+        const baseBundle: CachedCategoryBundle =
+          loadedQueryKeyRef.current === queryKey ? { ...existingCached } : emptyBundle();
+
+        if (filter === 'All' || filter === 'Songs') {
+          const [tracks, albums, artists] = await Promise.all([
+            searchMusicTracks(query, { countryCode, signal: controller.signal, limit: 25 }),
+            searchAlbums(query, { countryCode, signal: controller.signal, limit: 8 }).catch(() => []),
+            searchArtists(query, { countryCode, signal: controller.signal, limit: 8 }).catch(() => []),
+          ]);
+          if (controller.signal.aborted || seq !== requestSeqRef.current) return;
+
+          const next: CachedCategoryBundle = {
+            ...baseBundle,
+            tracks,
+            albums: albums.length > 0 ? albums : baseBundle.albums,
+            artists: artists.length > 0 ? artists : baseBundle.artists,
+            loadedAll: true,
+          };
+          loadedQueryKeyRef.current = queryKey;
+          updateQueryBundle(queryKey, next);
+        } else if (filter === 'Albums') {
+          const albums = await searchAlbums(query, { countryCode, signal: controller.signal, limit: 16 });
+          if (controller.signal.aborted || seq !== requestSeqRef.current) return;
+          const next: CachedCategoryBundle = {
+            ...baseBundle,
+            albums,
+            loadedAlbums: true,
+          };
+          loadedQueryKeyRef.current = queryKey;
+          updateQueryBundle(queryKey, next);
+        } else if (filter === 'Artists') {
+          const [artists, tracks] = await Promise.all([
+            searchArtists(query, { countryCode, signal: controller.signal, limit: 12 }),
+            baseBundle.tracks.length > 0
+              ? Promise.resolve(baseBundle.tracks)
+              : searchMusicTracks(query, { countryCode, signal: controller.signal, limit: 12 }).catch(() => []),
+          ]);
+          if (controller.signal.aborted || seq !== requestSeqRef.current) return;
+          const next: CachedCategoryBundle = {
+            ...baseBundle,
+            artists,
+            tracks,
+            loadedArtists: true,
+          };
+          loadedQueryKeyRef.current = queryKey;
+          updateQueryBundle(queryKey, next);
+        } else if (filter === 'Playlists') {
+          const playlists = await searchPlaylists(query, { countryCode, signal: controller.signal });
+          if (controller.signal.aborted || seq !== requestSeqRef.current) return;
+          const next: CachedCategoryBundle = {
+            ...baseBundle,
+            playlists,
+            loadedPlaylists: true,
+          };
+          loadedQueryKeyRef.current = queryKey;
+          updateQueryBundle(queryKey, next);
+        }
+
+        if (saveToHist) {
+          saveHistory([
+            query,
+            ...searchHistory.filter((q) => q.toLowerCase() !== query.toLowerCase()),
+          ].slice(0, 10));
+        }
+      } catch (e: any) {
+        if (e?.name === 'AbortError' || controller.signal.aborted || seq !== requestSeqRef.current) {
+          return;
+        }
+        setError(e?.message || 'Network error searching tracks');
+      } finally {
+        if (!controller.signal.aborted && seq === requestSeqRef.current) {
+          setLoading(false);
         }
       }
-    } catch (e: any) {
-      if (e?.name !== 'AbortError' && !controller.signal.aborted) {
-        setError('Network error searching tracks');
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        setLoading(false);
-      }
-    }
-  };
+    },
+    [
+      country?.code,
+      isOfflineOnly,
+      offlineTracks,
+      offlineMetadata,
+      history,
+      downloadedAlbums,
+      updateQueryBundle,
+      saveHistory,
+      searchHistory,
+    ]
+  );
 
   const handleClearSearch = () => {
     if (searchTimeoutRef.current) {
       clearTimeout(searchTimeoutRef.current);
       searchTimeoutRef.current = null;
     }
-    if (searchAbortRef.current) {
-      searchAbortRef.current.abort();
-    }
+    searchAbortRef.current?.abort();
+    loadedQueryKeyRef.current = '';
     setSearchQuery('');
-    setResults([]);
-    setMatchedAlbums([]);
+    setBundle(emptyBundle());
     setLoading(false);
     setError(null);
     inputRef.current?.clear();
+    inputRef.current?.focus();
   };
 
   const handleSearch = (text: string) => {
@@ -243,330 +384,329 @@ export const SearchScreen = () => {
     }
 
     if (!text.trim()) {
-      if (searchAbortRef.current) searchAbortRef.current.abort();
-      setResults([]);
-      setMatchedAlbums([]);
+      searchAbortRef.current?.abort();
+      loadedQueryKeyRef.current = '';
+      setBundle(emptyBundle());
       setLoading(false);
+      setError(null);
       return;
     }
 
     setLoading(true);
     setError(null);
     searchTimeoutRef.current = setTimeout(() => {
-      executeSearch(text);
-    }, 350);
+      executeSearch(text, activeFilterRef.current, false);
+    }, 280);
   };
 
-  const handleFilterChange = (filter: 'All' | 'Songs' | 'Albums' | 'Artists' | 'Playlists') => {
+  const handleFilterSelect = (filter: SearchCategory) => {
+    const idx = CATEGORIES.indexOf(filter);
     setActiveFilter(filter);
+    activeFilterRef.current = filter;
+    if (idx >= 0) {
+      pagerRef.current?.scrollTo({ x: idx * SCREEN_WIDTH, animated: true });
+    }
     if (searchQuery.trim()) {
-      executeSearch(searchQuery.trim(), filter);
+      executeSearch(searchQuery.trim(), filter, false);
     }
   };
 
-  const clearHistory = async () => {
-    saveHistory([]);
+  const handlePagerMomentumEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const offsetX = e.nativeEvent.contentOffset.x;
+    const pageIndex = Math.round(offsetX / SCREEN_WIDTH);
+    const nextCat = CATEGORIES[pageIndex];
+    if (nextCat && nextCat !== activeFilterRef.current) {
+      setActiveFilter(nextCat);
+      activeFilterRef.current = nextCat;
+      if (searchQuery.trim()) {
+        executeSearch(searchQuery.trim(), nextCat, false);
+      }
+    }
   };
 
   const selectQuery = (q: string) => {
     Keyboard.dismiss();
     setSearchQuery(q);
-    executeSearch(q);
+    executeSearch(q, activeFilterRef.current, true);
   };
 
-  const handleInstantPlayToggle = (item: any) => {
+  const openResultScreen = (screenName: 'Artist' | 'AlbumDetail' | 'PlaylistDetail', params: Record<string, any>) => {
+    returningFromDetailRef.current = true;
+    navigation.navigate(screenName, { ...params, fromSearch: true });
+  };
+
+  const handleInstantPlayToggle = (item: SearchTrackItem) => {
     Keyboard.dismiss();
     if (currentTrack?.id === item.id) {
-      if (isPlaying || isBuffering) {
-        pause();
-      } else {
-        resume();
-      }
+      if (isPlaying || isBuffering) pause();
+      else resume();
     } else {
-      playTrack(item, { source: 'search', tracks: results });
+      playTrack(item as any, { source: 'search', tracks: bundle.tracks as any });
     }
   };
 
-  // Top result candidate (only when in All or Artists filter)
-  const topResult = results.length > 0 ? results[0] : null;
+  const topTrack = bundle.tracks[0] || null;
+  const topArtistMatch = bundle.artists[0] || null;
+  const scrollBottomPad = getMiniPlayerBottomOffset(insets.bottom) + 84;
+  const accentTextColor = isDark ? themePalette.brandRoseSoft : themePalette.brandMagentaDeep;
 
-  return (
-    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
-      {/* Offline Mode Search Banner */}
-      {isOfflineOnly && (
-        <View style={styles.offlineSearchNotice}>
-          <Ionicons name="cloud-offline" size={16} color={palette.amber} style={{ marginRight: 6 }} />
-          <Text style={styles.offlineNoticeText}>Offline Search — Searching downloaded files</Text>
-        </View>
-      )}
+  const renderSongRow = (item: SearchTrackItem, idx: number, arr: SearchTrackItem[]) => {
+    const isItemPlaying = currentTrack?.id === item.id && isPlaying;
+    const isItemActive = currentTrack?.id === item.id;
 
-      {/* Search Header */}
-      <View style={styles.headerArea}>
-        <View
+    return (
+      <TouchableOpacity
+        key={`res-${item.id}-${idx}`}
+        style={[
+          styles.songResultRow,
+          idx < arr.length - 1 && {
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: colors.border,
+          },
+          isItemActive && { backgroundColor: colors.primarySurface },
+        ]}
+        activeOpacity={0.72}
+        onPress={() => {
+          Keyboard.dismiss();
+          playTrack(item as any, { source: 'search', tracks: arr as any });
+        }}
+      >
+        <TouchableOpacity
           style={[
-            styles.searchBarContainer,
-            { backgroundColor: colors.surface, borderColor: colors.border },
+            styles.instantPlayBtn,
+            { backgroundColor: colors.pillBackground },
+            isItemActive && { backgroundColor: colors.primary },
           ]}
+          onPress={() => handleInstantPlayToggle(item)}
+          activeOpacity={0.75}
         >
-          <Ionicons name="search" size={19} color={colors.textMuted} style={{ marginRight: 8 }} />
-          <TextInput
-            ref={inputRef}
-            style={[styles.searchInput, { color: colors.text }]}
-            placeholder={isOfflineOnly ? 'Search downloaded tracks & albums' : 'Songs, artists, albums...'}
-            placeholderTextColor={colors.textMuted}
-            value={searchQuery}
-            onChangeText={handleSearch}
-            returnKeyType="search"
-            autoCapitalize="none"
-          />
-          {searchQuery.length > 0 && (
-            <TouchableOpacity
-              onPress={handleClearSearch}
-              style={styles.inputActionBtn}
-              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-              activeOpacity={0.7}
-              accessibilityLabel="Clear search"
-            >
-              <Ionicons name="close-circle" size={19} color={colors.textMuted} />
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* Filter Chips Row (Visible when searching) */}
-        {searchQuery.length > 0 && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filtersScroll}>
-            {(['All', 'Songs', 'Albums', 'Artists', 'Playlists'] as const).map(filter => {
-              const isSelected = activeFilter === filter;
-              return (
-                <TouchableOpacity
-                  key={filter}
-                  style={[
-                    styles.filterChip,
-                    { backgroundColor: colors.surface, borderColor: colors.border },
-                    isSelected && {
-                      backgroundColor: palette.brandRoyalPurple,
-                      borderColor: palette.brandElectricViolet,
-                    },
-                  ]}
-                  onPress={() => handleFilterChange(filter)}
-                  activeOpacity={0.7}
-                >
-                  <Text
-                    style={[
-                      styles.filterChipText,
-                      { color: isSelected ? '#FFFFFF' : colors.textSecondary },
-                    ]}
-                  >
-                    {filter}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        )}
-      </View>
-
-      {/* Main Content Area */}
-      {searchQuery.trim().length === 0 ? (
-        /* Empty State: Trending Suggestions + Recent Searches + Moods & Genres */
-        <ScrollView
-          contentContainerStyle={{ paddingBottom: insets.bottom + 120, paddingHorizontal: 16 }}
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Trending Suggestions Pills */}
-          {!isOfflineOnly && (
-            <View style={styles.trendingSection}>
-              <View style={styles.trendingHeaderRow}>
-                <Ionicons name="sparkles" size={14} color={palette.brandElectricViolet} style={{ marginRight: 5 }} />
-                <Text style={[styles.trendingLabel, { color: colors.textSecondary }]}>
-                  TRENDING SEARCHES
-                </Text>
-              </View>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.trendingScroll}>
-                {TRENDING_SUGGESTIONS.map((item, idx) => (
-                  <TouchableOpacity
-                    key={`trend-${idx}`}
-                    style={[
-                      styles.trendingPill,
-                      { backgroundColor: colors.surface, borderColor: colors.border },
-                    ]}
-                    onPress={() => selectQuery(item)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={[styles.trendingPillText, { color: colors.text }]}>{item}</Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
-          )}
-
-          {/* Recent Searches */}
-          {searchHistory.length > 0 && (
-            <View style={styles.recentSection}>
-              <View style={styles.sectionHeaderRow}>
-                <Text style={[styles.sectionHeaderTitle, { color: colors.text }]}>Recent</Text>
-                <TouchableOpacity onPress={clearHistory}>
-                  <Text style={[styles.clearText, { color: palette.brandElectricViolet }]}>Clear</Text>
-                </TouchableOpacity>
-              </View>
-
-              {searchHistory.map((query, idx) => (
-                <View key={`hist-${idx}`} style={styles.recentRow}>
-                  <TouchableOpacity
-                    style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
-                    activeOpacity={0.7}
-                    onPress={() => selectQuery(query)}
-                  >
-                    <Ionicons name="time-outline" size={18} color={colors.textMuted} style={{ marginRight: 12 }} />
-                    <Text style={[styles.recentQueryText, { color: colors.text }]} numberOfLines={1}>
-                      {query}
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => saveHistory(searchHistory.filter((_, i) => i !== idx))}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    style={{ padding: 4 }}
-                    accessibilityLabel={`Remove ${query} from history`}
-                  >
-                    <Ionicons name="close" size={16} color={colors.textMuted} />
-                  </TouchableOpacity>
-                </View>
-              ))}
-            </View>
-          )}
-
-          {/* Moods & Genres Section */}
-          {!isOfflineOnly && (
-            <View style={styles.genresSection}>
-              <Text style={[styles.sectionHeaderTitle, { color: colors.text }]}>Moods & genres</Text>
-
-              <View style={styles.genresGrid}>
-                {GENRE_TILES.map(tile => (
-                  <TouchableOpacity
-                    key={tile.id}
-                    style={[styles.genreTile, { backgroundColor: tile.bg }]}
-                    activeOpacity={0.8}
-                    onPress={() => selectQuery(tile.title)}
-                  >
-                    <Text style={styles.genreTileTitle}>{tile.title}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-          )}
-        </ScrollView>
-      ) : (
-        /* Results View */
-        <ScrollView
-          contentContainerStyle={{ paddingBottom: insets.bottom + 120, paddingHorizontal: 16 }}
-          showsVerticalScrollIndicator={false}
-        >
-          {loading ? (
-            <ActivityIndicator size="large" color={palette.brandElectricViolet} style={{ marginTop: 40 }} />
-          ) : error ? (
-            <View style={styles.centerBox}>
-              <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>
-              <TouchableOpacity
-                style={styles.retryBtnWrap}
-                onPress={() => executeSearch(searchQuery)}
-                activeOpacity={0.85}
-              >
-                <BrandGradient style={styles.retryBtn}>
-                  <Text style={styles.retryBtnText}>Retry</Text>
-                </BrandGradient>
-              </TouchableOpacity>
-            </View>
-          ) : results.length === 0 && matchedAlbums.length === 0 ? (
-            <View style={styles.centerBox}>
-              <Text style={[styles.emptyTitle, { color: colors.text }]}>No results found</Text>
-              <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
-                {isOfflineOnly
-                  ? 'No downloaded items match your search. Try another query or disable Offline Mode.'
-                  : 'Try searching for a different song, artist, or album.'}
-              </Text>
-            </View>
+          {isItemActive && isBuffering ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
           ) : (
-            <View>
-              {/* Top Result Card */}
-              {(activeFilter === 'All' || activeFilter === 'Artists') && topResult && (
-                <View style={styles.topResultSection}>
-                  <Text style={[styles.subSectionTitle, { color: colors.text }]}>Top result</Text>
+            <Ionicons
+              name={isItemPlaying ? 'pause' : 'play'}
+              size={13}
+              color={isItemActive ? '#FFFFFF' : colors.text}
+              style={{ marginLeft: isItemPlaying ? 0 : 2 }}
+            />
+          )}
+        </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={[
-                      styles.topResultCard,
-                      { backgroundColor: colors.surface, borderColor: colors.border },
-                    ]}
-                    activeOpacity={0.85}
-                    onPress={() =>
-                      navigation.navigate('Artist', {
-                        artistName: topResult.artist,
-                        channelId: topResult.channelId,
-                      })
+        <Artwork url={item.artworkUrl} size={46} style={styles.songResultArt} />
+        <View style={styles.songResultInfo}>
+          <Text
+            style={[
+              styles.songResultTitle,
+              {
+                color: isItemActive ? accentTextColor : colors.text,
+                fontFamily: isItemActive ? typography.families.bold : typography.families.semibold,
+              },
+            ]}
+            numberOfLines={1}
+          >
+            {item.title}
+          </Text>
+          <Text style={[styles.songResultArtist, { color: colors.textSecondary }]} numberOfLines={1}>
+            {item.artist}
+          </Text>
+        </View>
+        {Boolean(item.duration) && (
+          <Text style={[styles.songResultDuration, { color: colors.textMuted }]}>
+            {item.duration}
+          </Text>
+        )}
+        <TouchableOpacity
+          style={styles.dotsBtn}
+          onPress={() => setSelectedTrack(item)}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <Ionicons name="ellipsis-horizontal" size={18} color={colors.textMuted} />
+        </TouchableOpacity>
+      </TouchableOpacity>
+    );
+  };
+
+  const renderCategoryPage = (category: SearchCategory) => {
+    const hasTracks = bundle.tracks.length > 0;
+    const hasAlbums = bundle.albums.length > 0;
+    const hasArtists = bundle.artists.length > 0;
+    const hasPlaylists = bundle.playlists.length > 0;
+
+    const categoryHasData =
+      category === 'All'
+        ? hasTracks || hasAlbums || hasArtists
+        : category === 'Songs'
+        ? hasTracks
+        : category === 'Albums'
+        ? hasAlbums
+        : category === 'Artists'
+        ? hasArtists || hasTracks
+        : hasPlaylists;
+
+    return (
+      <ScrollView
+        key={`page-${category}`}
+        ref={(el) => {
+          pageScrollRefs.current[category] = el;
+        }}
+        style={{ width: SCREEN_WIDTH }}
+        contentContainerStyle={{ paddingBottom: scrollBottomPad, paddingHorizontal: 16 }}
+        showsVerticalScrollIndicator={false}
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        scrollEventThrottle={32}
+        onScroll={(e) => {
+          scrollOffsetsRef.current[category] = e.nativeEvent.contentOffset.y;
+        }}
+      >
+        {loading && !categoryHasData ? (
+          <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 48 }} />
+        ) : error && !categoryHasData ? (
+          <View style={styles.centerBox}>
+            <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>
+            <TouchableOpacity
+              style={styles.retryBtnWrap}
+              onPress={() => executeSearch(searchQuery, category, false)}
+              activeOpacity={0.85}
+            >
+              <BrandGradient style={styles.retryBtn}>
+                <Text style={styles.retryBtnText}>Retry</Text>
+              </BrandGradient>
+            </TouchableOpacity>
+          </View>
+        ) : !categoryHasData ? (
+          <View style={styles.centerBox}>
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>No {category.toLowerCase()} found</Text>
+            <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+              {isOfflineOnly
+                ? 'No downloaded items match your search. Try another query or disable Offline Mode.'
+                : 'Try searching for a different song, artist, or album.'}
+            </Text>
+          </View>
+        ) : (
+          <View>
+            {loading && (
+              <View style={styles.inlineLoadingRow}>
+                <ActivityIndicator size="small" color={colors.primary} style={{ marginRight: 8 }} />
+                <Text style={[styles.inlineLoadingText, { color: colors.textSecondary }]}>Updating results...</Text>
+              </View>
+            )}
+
+            {/* Top Result Card on All */}
+            {category === 'All' && (topArtistMatch || topTrack) && (
+              <View style={styles.topResultSection}>
+                <Text style={[styles.subSectionTitle, { color: colors.text, fontFamily: typography.families.bold }]}>
+                  Top result
+                </Text>
+
+                <TouchableOpacity
+                  style={[styles.topResultCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                  activeOpacity={0.85}
+                  onPress={() => {
+                    if (topArtistMatch) {
+                      openResultScreen('Artist', {
+                        artistName: topArtistMatch.name,
+                        channelId: topTrack?.channelId,
+                      });
+                    } else if (topTrack) {
+                      handleInstantPlayToggle(topTrack);
                     }
-                  >
-                    <Artwork url={topResult.artworkUrl} size={68} style={styles.topResultArt} />
-                    <View style={styles.topResultInfo}>
-                      <Text style={[styles.topResultName, { color: colors.text }]} numberOfLines={1}>
-                        {topResult.artist}
-                      </Text>
-                      <Text style={[styles.topResultCategory, { color: colors.textSecondary }]}>
-                        Artist
-                      </Text>
-                    </View>
+                  }}
+                >
+                  <Artwork
+                    url={topArtistMatch?.artworkUrl || topTrack?.artworkUrl}
+                    size={66}
+                    iconName={topArtistMatch ? 'person' : 'musical-notes'}
+                    style={topArtistMatch ? styles.topResultArt : [styles.topResultArt, { borderRadius: 14 }]}
+                  />
+                  <View style={styles.topResultInfo}>
+                    <Text
+                      style={[styles.topResultName, { color: colors.text, fontFamily: typography.families.bold }]}
+                      numberOfLines={1}
+                    >
+                      {topArtistMatch ? topArtistMatch.name : topTrack?.title}
+                    </Text>
+                    <Text style={[styles.topResultCategory, { color: colors.textSecondary }]} numberOfLines={1}>
+                      {topArtistMatch
+                        ? `Artist${topArtistMatch.genre ? ` • ${topArtistMatch.genre}` : ''}`
+                        : `Song • ${topTrack?.artist || 'Music'}`}
+                    </Text>
+                  </View>
+                  {topTrack && (
                     <TouchableOpacity
                       style={styles.topResultPlayBtnWrap}
-                      onPress={() => handleInstantPlayToggle(topResult)}
+                      onPress={() => handleInstantPlayToggle(topTrack)}
                       activeOpacity={0.85}
                     >
                       <BrandGradient horizontal={false} style={styles.topResultPlayBtn}>
                         <Ionicons
-                          name={currentTrack?.id === topResult.id && isPlaying ? 'pause' : 'play'}
+                          name={currentTrack?.id === topTrack.id && isPlaying ? 'pause' : 'play'}
                           size={19}
                           color="#FFFFFF"
-                          style={{ marginLeft: currentTrack?.id === topResult.id && isPlaying ? 0 : 2 }}
+                          style={{ marginLeft: currentTrack?.id === topTrack.id && isPlaying ? 0 : 2 }}
                         />
                       </BrandGradient>
                     </TouchableOpacity>
+                  )}
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* Compact 2-Column Matched Albums Grid on All (avoids horizontal swipe conflict!) */}
+            {category === 'All' && hasAlbums && (
+              <View style={styles.matchedAlbumsSection}>
+                <View style={styles.sectionHeaderRow}>
+                  <Text style={[styles.subSectionTitle, { color: colors.text, fontFamily: typography.families.bold, marginBottom: 0 }]}>
+                    Albums
+                  </Text>
+                  <TouchableOpacity onPress={() => handleFilterSelect('Albums')}>
+                    <Text style={[styles.clearText, { color: accentTextColor }]}>See all</Text>
                   </TouchableOpacity>
                 </View>
-              )}
-
-              {/* Direct Matching Albums Carousel (in "All" mode) */}
-              {activeFilter === 'All' && matchedAlbums.length > 0 && (
-                <View style={styles.matchedAlbumsSection}>
-                  <Text style={[styles.subSectionTitle, { color: colors.text }]}>Albums</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.matchedAlbumsScroll}>
-                    {matchedAlbums.map((alb, idx) => (
-                      <TouchableOpacity
-                        key={`match-alb-${alb.id}-${idx}`}
-                        style={styles.albumChipCard}
-                        activeOpacity={0.75}
-                        onPress={() => navigation.navigate('AlbumDetail', { albumId: alb.id, albumData: alb })}
+                <View style={styles.albumsGrid}>
+                  {bundle.albums.slice(0, 4).map((alb, idx) => (
+                    <TouchableOpacity
+                      key={`grid-alb-${alb.id}-${idx}`}
+                      style={[styles.albumGridCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                      activeOpacity={0.78}
+                      onPress={() => openResultScreen('AlbumDetail', { albumId: alb.id, albumData: alb })}
+                    >
+                      <Artwork url={alb.artworkUrl} size={TILE_WIDTH - 20} style={styles.albumGridArt} />
+                      <Text
+                        style={[styles.albumChipTitle, { color: colors.text, fontFamily: typography.families.semibold }]}
+                        numberOfLines={1}
                       >
-                        <Artwork url={alb.artworkUrl} size={110} style={styles.albumChipArt} />
-                        <Text style={[styles.albumChipTitle, { color: colors.text }]} numberOfLines={1}>
-                          {alb.title}
-                        </Text>
-                        <Text style={[styles.albumChipArtist, { color: colors.textSecondary }]} numberOfLines={1}>
-                          {alb.artist}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
+                        {alb.title}
+                      </Text>
+                      <Text style={[styles.albumChipArtist, { color: colors.textSecondary }]} numberOfLines={1}>
+                        {alb.artist}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
                 </View>
-              )}
+              </View>
+            )}
 
-              {/* Results by Category */}
-              {activeFilter === 'Albums' ? (
-                <View style={styles.resultsListSection}>
-                  <Text style={[styles.subSectionTitle, { color: colors.text }]}>Albums</Text>
-                  {results.slice(0, 15).map((alb, idx) => (
+            {/* Albums Tab */}
+            {category === 'Albums' && (
+              <View style={styles.resultsListSection}>
+                <Text style={[styles.subSectionTitle, { color: colors.text, fontFamily: typography.families.bold }]}>
+                  Albums
+                </Text>
+                <View style={[styles.groupedListCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                  {bundle.albums.slice(0, 16).map((alb, idx, arr) => (
                     <TouchableOpacity
                       key={`alb-res-${alb.id}-${idx}`}
-                      style={[styles.playlistResultRow, { borderBottomColor: colors.border }]}
+                      style={[
+                        styles.playlistResultRow,
+                        idx < arr.length - 1 && {
+                          borderBottomWidth: StyleSheet.hairlineWidth,
+                          borderBottomColor: colors.border,
+                        },
+                      ]}
                       activeOpacity={0.7}
-                      onPress={() => navigation.navigate('AlbumDetail', { albumId: alb.id, albumData: alb })}
+                      onPress={() => openResultScreen('AlbumDetail', { albumId: alb.id, albumData: alb })}
                     >
                       <Artwork url={alb.artworkUrl} size={50} style={styles.playlistResultArt} />
                       <View style={styles.songResultInfo}>
@@ -582,16 +722,80 @@ export const SearchScreen = () => {
                     </TouchableOpacity>
                   ))}
                 </View>
-              ) : activeFilter === 'Playlists' ? (
-                <View style={styles.resultsListSection}>
-                  <Text style={[styles.subSectionTitle, { color: colors.text }]}>Playlists</Text>
-                  {results.slice(0, 15).map((pl, idx) => (
+              </View>
+            )}
+
+            {/* Artists Tab */}
+            {category === 'Artists' && (
+              <View style={styles.resultsListSection}>
+                {hasArtists && (
+                  <View style={{ marginBottom: 18 }}>
+                    <Text style={[styles.subSectionTitle, { color: colors.text, fontFamily: typography.families.bold }]}>
+                      Artists
+                    </Text>
+                    <View style={[styles.groupedListCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                      {bundle.artists.map((art, idx, arr) => (
+                        <TouchableOpacity
+                          key={`art-res-${art.id}-${idx}`}
+                          style={[
+                            styles.playlistResultRow,
+                            idx < arr.length - 1 && {
+                              borderBottomWidth: StyleSheet.hairlineWidth,
+                              borderBottomColor: colors.border,
+                            },
+                          ]}
+                          activeOpacity={0.75}
+                          onPress={() => openResultScreen('Artist', { artistName: art.name })}
+                        >
+                          <Artwork url={art.artworkUrl} size={50} iconName="person" style={{ borderRadius: 25 }} />
+                          <View style={styles.songResultInfo}>
+                            <Text style={[styles.songResultTitle, { color: colors.text }]} numberOfLines={1}>
+                              {art.name}
+                            </Text>
+                            <Text style={[styles.songResultArtist, { color: colors.textSecondary }]} numberOfLines={1}>
+                              {art.genre || 'Artist'}
+                            </Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+                )}
+
+                {hasTracks && (
+                  <View>
+                    <Text style={[styles.subSectionTitle, { color: colors.text, fontFamily: typography.families.bold }]}>
+                      Artist Tracks
+                    </Text>
+                    <View style={[styles.groupedListCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                      {bundle.tracks.slice(0, 12).map(renderSongRow)}
+                    </View>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {/* Playlists Tab */}
+            {category === 'Playlists' && (
+              <View style={styles.resultsListSection}>
+                <Text style={[styles.subSectionTitle, { color: colors.text, fontFamily: typography.families.bold }]}>
+                  Playlists
+                </Text>
+                <View style={[styles.groupedListCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                  {bundle.playlists.slice(0, 15).map((pl, idx, arr) => (
                     <TouchableOpacity
                       key={`pl-${pl.id}-${idx}`}
-                      style={[styles.playlistResultRow, { borderBottomColor: colors.border }]}
+                      style={[
+                        styles.playlistResultRow,
+                        idx < arr.length - 1 && {
+                          borderBottomWidth: StyleSheet.hairlineWidth,
+                          borderBottomColor: colors.border,
+                        },
+                      ]}
                       activeOpacity={0.7}
                       onPress={() =>
-                        navigation.navigate('Artist', {
+                        openResultScreen('Artist', {
                           artistName: pl.artist || pl.title,
                           channelId: pl.channelId,
                         })
@@ -603,95 +807,231 @@ export const SearchScreen = () => {
                           {pl.title}
                         </Text>
                         <Text style={[styles.songResultArtist, { color: colors.textSecondary }]} numberOfLines={1}>
-                          {pl.artist || 'Artist'} {pl.videoCount ? `• ${pl.videoCount} tracks` : ''}
+                          {pl.artist || 'YouTube Music'} {pl.videoCount ? `• ${pl.videoCount} tracks` : ''}
                         </Text>
                       </View>
                       <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
                     </TouchableOpacity>
                   ))}
                 </View>
-              ) : (
-                /* Songs List with Instant Play Button */
-                <View style={styles.resultsListSection}>
-                  <Text style={[styles.subSectionTitle, { color: colors.text }]}>
-                    {activeFilter === 'Artists' ? 'Artist Tracks' : 'Songs'}
-                  </Text>
-                  {results.slice(0, activeFilter === 'Songs' ? 25 : 15).map((item, idx) => {
-                    const isItemPlaying = currentTrack?.id === item.id && isPlaying;
-                    const isItemActive = currentTrack?.id === item.id;
+              </View>
+            )}
 
-                    return (
-                      <TouchableOpacity
-                        key={`res-${item.id}-${idx}`}
-                        style={[
-                          styles.songResultRow,
-                          isItemActive && { backgroundColor: colors.primarySurface },
-                        ]}
-                        activeOpacity={0.7}
-                        onPress={() => playTrack(item, { source: 'search', tracks: results })}
-                      >
-                        <TouchableOpacity
-                          style={[
-                            styles.instantPlayBtn,
-                            { backgroundColor: colors.pillBackground },
-                            isItemActive && { backgroundColor: palette.brandElectricViolet },
-                          ]}
-                          onPress={() => handleInstantPlayToggle(item)}
-                          activeOpacity={0.7}
-                        >
-                          {isItemActive && isBuffering ? (
-                            <ActivityIndicator size="small" color="#FFFFFF" />
-                          ) : (
-                            <Ionicons
-                              name={isItemPlaying ? 'pause' : 'play'}
-                              size={13}
-                              color={isItemActive ? '#FFFFFF' : colors.text}
-                              style={{ marginLeft: isItemPlaying ? 0 : 2 }}
-                            />
-                          )}
-                        </TouchableOpacity>
-
-                        <Artwork url={item.artworkUrl} size={46} style={styles.songResultArt} />
-                        <View style={styles.songResultInfo}>
-                          <Text
-                            style={[
-                              styles.songResultTitle,
-                              {
-                                color: isItemActive
-                                  ? isDark
-                                    ? palette.brandSoftLavender
-                                    : palette.brandRoyalPurple
-                                  : colors.text,
-                                fontWeight: isItemActive ? '700' : '600',
-                              },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {item.title}
-                          </Text>
-                          <Text style={[styles.songResultArtist, { color: colors.textSecondary }]} numberOfLines={1}>
-                            {item.artist}
-                          </Text>
-                        </View>
-                        {item.duration && (
-                          <Text style={[styles.songResultDuration, { color: colors.textMuted }]}>
-                            {item.duration}
-                          </Text>
-                        )}
-                        <TouchableOpacity
-                          style={styles.dotsBtn}
-                          onPress={() => setSelectedTrack(item)}
-                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                        >
-                          <Ionicons name="ellipsis-horizontal" size={18} color={colors.textMuted} />
-                        </TouchableOpacity>
-                      </TouchableOpacity>
-                    );
-                  })}
+            {/* Songs List on All & Songs */}
+            {(category === 'All' || category === 'Songs') && hasTracks && (
+              <View style={styles.resultsListSection}>
+                <Text style={[styles.subSectionTitle, { color: colors.text, fontFamily: typography.families.bold }]}>
+                  Songs
+                </Text>
+                <View style={[styles.groupedListCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                  {bundle.tracks.slice(0, category === 'Songs' ? 25 : 15).map(renderSongRow)}
                 </View>
-              )}
+              </View>
+            )}
+          </View>
+        )}
+      </ScrollView>
+    );
+  };
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+      {isOfflineOnly && (
+        <View style={styles.offlineSearchNotice}>
+          <Ionicons name="cloud-offline" size={16} color={themePalette.amber} style={{ marginRight: 6 }} />
+          <Text style={styles.offlineNoticeText}>Offline Search — Searching downloaded files</Text>
+        </View>
+      )}
+
+      {/* Search Header */}
+      <View style={styles.headerArea}>
+        <Text
+          style={[
+            styles.pageTitle,
+            { color: colors.text, fontFamily: typography.families.extrabold },
+          ]}
+        >
+          Search
+        </Text>
+
+        <View
+          style={[
+            styles.searchBarContainer,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Ionicons name="search" size={19} color={colors.primary} style={{ marginRight: 10 }} />
+          <TextInput
+            ref={inputRef}
+            style={[styles.searchInput, { color: colors.text, fontFamily: typography.families.medium }]}
+            placeholder={isOfflineOnly ? 'Search downloaded tracks & albums' : 'Songs, artists, albums...'}
+            placeholderTextColor={colors.textMuted}
+            value={searchQuery}
+            onChangeText={handleSearch}
+            onSubmitEditing={() => {
+              if (searchQuery.trim()) {
+                executeSearch(searchQuery.trim(), activeFilter, true);
+              }
+            }}
+            returnKeyType="search"
+            autoCapitalize="none"
+          />
+          {searchQuery.length > 0 && (
+            <TouchableOpacity
+              onPress={handleClearSearch}
+              style={styles.inputActionBtn}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              activeOpacity={0.7}
+              accessibilityLabel="Clear search"
+            >
+              <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {searchQuery.trim().length > 0 && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filtersScroll}>
+            {CATEGORIES.map((filter) => {
+              const isSelected = activeFilter === filter;
+              return (
+                <TouchableOpacity
+                  key={filter}
+                  onPress={() => handleFilterSelect(filter)}
+                  activeOpacity={0.8}
+                  style={styles.filterChipWrap}
+                >
+                  {isSelected ? (
+                    <BrandGradient style={styles.filterChipActive}>
+                      <Text style={[styles.filterChipText, { color: '#FFFFFF', fontFamily: typography.families.bold }]}>
+                        {filter}
+                      </Text>
+                    </BrandGradient>
+                  ) : (
+                    <View
+                      style={[
+                        styles.filterChip,
+                        { backgroundColor: colors.surface, borderColor: colors.border },
+                      ]}
+                    >
+                      <Text style={[styles.filterChipText, { color: colors.textSecondary }]}>
+                        {filter}
+                      </Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        )}
+      </View>
+
+      {searchQuery.trim().length === 0 ? (
+        <ScrollView
+          ref={idleScrollRef}
+          contentContainerStyle={{ paddingBottom: scrollBottomPad, paddingHorizontal: 16 }}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        >
+          {/* Recent Searches (Trending Searches completely removed) */}
+          {searchHistory.length > 0 && (
+            <View style={styles.recentSection}>
+              <View style={styles.sectionHeaderRow}>
+                <Text
+                  style={[
+                    styles.sectionHeaderTitle,
+                    { color: colors.text, fontFamily: typography.families.bold },
+                  ]}
+                >
+                  Recent
+                </Text>
+                <TouchableOpacity onPress={() => saveHistory([])}>
+                  <Text style={[styles.clearText, { color: accentTextColor }]}>Clear</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={[styles.groupedListCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                {searchHistory.map((query, idx) => (
+                  <View
+                    key={`hist-${idx}`}
+                    style={[
+                      styles.recentRow,
+                      idx < searchHistory.length - 1 && {
+                        borderBottomWidth: StyleSheet.hairlineWidth,
+                        borderBottomColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <TouchableOpacity
+                      style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
+                      activeOpacity={0.7}
+                      onPress={() => selectQuery(query)}
+                    >
+                      <Ionicons name="time-outline" size={18} color={colors.textMuted} style={{ marginRight: 12 }} />
+                      <Text style={[styles.recentQueryText, { color: colors.text }]} numberOfLines={1}>
+                        {query}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => saveHistory(searchHistory.filter((_, i) => i !== idx))}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      style={{ padding: 4 }}
+                      accessibilityLabel={`Remove ${query} from history`}
+                    >
+                      <Ionicons name="close" size={16} color={colors.textMuted} />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
             </View>
           )}
+
+          {!isOfflineOnly && (
+            <View style={styles.genresSection}>
+              <Text
+                style={[
+                  styles.sectionHeaderTitle,
+                  { color: colors.text, fontFamily: typography.families.bold },
+                ]}
+              >
+                Browse music
+              </Text>
+
+              <View style={styles.genresGrid}>
+                {GENRE_TILES.map((tile) => (
+                  <TouchableOpacity
+                    key={tile.id}
+                    style={[styles.genreTile, { backgroundColor: tile.bg }]}
+                    activeOpacity={0.82}
+                    onPress={() => selectQuery(tile.query)}
+                  >
+                    <View style={styles.genreIconCircle}>
+                      <Ionicons name={tile.icon} size={18} color="#FFFFFF" />
+                    </View>
+                    <Text style={[styles.genreTileTitle, { fontFamily: typography.families.bold }]}>
+                      {tile.title}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          )}
+        </ScrollView>
+      ) : (
+        /* Horizontal Swipeable Category Pager (All <-> Songs <-> Albums <-> Artists <-> Playlists) */
+        <ScrollView
+          ref={pagerRef}
+          horizontal
+          pagingEnabled
+          directionalLockEnabled
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          onMomentumScrollEnd={handlePagerMomentumEnd}
+          style={styles.pager}
+        >
+          {CATEGORIES.map((category) => renderCategoryPage(category))}
         </ScrollView>
       )}
 
@@ -704,41 +1044,43 @@ export const SearchScreen = () => {
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0A0A0A',
-  },
+  container: { flex: 1 },
+  pager: { flex: 1 },
   offlineSearchNotice: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 149, 0, 0.15)',
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 149, 0, 0.3)',
+    borderBottomColor: 'rgba(245, 158, 11, 0.3)',
   },
   offlineNoticeText: {
-    color: '#FF9500',
+    color: '#F59E0B',
     fontSize: 12,
     fontWeight: '600',
   },
   headerArea: {
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingTop: 10,
+    paddingBottom: 12,
+  },
+  pageTitle: {
+    fontSize: 32,
+    fontWeight: '800',
+    letterSpacing: -0.8,
+    marginBottom: 12,
   },
   searchBarContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1C1C1E',
-    height: 44,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    borderWidth: 0.5,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    height: 50,
+    borderRadius: 25,
+    paddingHorizontal: 16,
+    borderWidth: 0.75,
   },
   searchInput: {
     flex: 1,
-    color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '500',
   },
@@ -749,88 +1091,61 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     marginTop: 12,
   },
+  filterChipWrap: {
+    marginRight: 7,
+    borderRadius: 18,
+    overflow: 'hidden',
+  },
   filterChip: {
     paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 16,
-    backgroundColor: '#1C1C1E',
-    marginRight: 8,
-    borderWidth: 0.5,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    paddingVertical: 8,
+    borderRadius: 18,
+    borderWidth: 0.75,
   },
   filterChipActive: {
-    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 18,
   },
   filterChipText: {
-    color: '#A1A1AA',
     fontSize: 13,
     fontWeight: '600',
   },
-  filterChipTextActive: {
-    color: '#000000',
-  },
-  trendingSection: {
-    marginTop: 10,
-    marginBottom: 14,
-  },
-  trendingHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  trendingLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#A1A1AA',
-    letterSpacing: 0.7,
-  },
-  trendingScroll: {
-    flexDirection: 'row',
-  },
-  trendingPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    backgroundColor: '#1C1C1E',
-    borderRadius: 14,
-    marginRight: 8,
-    borderWidth: 0.5,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  trendingPillText: {
-    color: '#E4E4E7',
-    fontSize: 12,
-    fontWeight: '600',
-  },
   recentSection: {
-    marginTop: 10,
+    marginTop: 6,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: 10,
   },
   sectionHeaderTitle: {
     fontSize: 20,
     fontWeight: '700',
-    color: '#FFFFFF',
+    letterSpacing: -0.3,
   },
   clearText: {
     fontSize: 14,
     fontWeight: '600',
   },
+  groupedListCard: {
+    borderRadius: 22,
+    borderWidth: 0.75,
+    overflow: 'hidden',
+  },
   recentRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
   },
   recentQueryText: {
     fontSize: 15,
-    color: '#FFFFFF',
     fontWeight: '500',
   },
   genresSection: {
-    marginTop: 24,
+    marginTop: 22,
   },
   genresGrid: {
     flexDirection: 'row',
@@ -840,15 +1155,23 @@ const styles = StyleSheet.create({
   },
   genreTile: {
     width: TILE_WIDTH,
-    height: 94,
-    borderRadius: 12,
-    padding: 12,
-    justifyContent: 'flex-start',
+    height: 98,
+    borderRadius: 20,
+    padding: 14,
+    justifyContent: 'space-between',
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
+    shadowOpacity: 0.16,
+    shadowRadius: 8,
     elevation: 4,
+  },
+  genreIconCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   genreTileTitle: {
     fontSize: 16,
@@ -861,59 +1184,63 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   errorText: {
-    color: '#FF453A',
     fontSize: 14,
     textAlign: 'center',
     paddingHorizontal: 20,
   },
   retryBtnWrap: {
     marginTop: 14,
-    borderRadius: 18,
+    borderRadius: 20,
     overflow: 'hidden',
   },
   retryBtn: {
-    paddingHorizontal: 22,
+    paddingHorizontal: 24,
     paddingVertical: 10,
-    borderRadius: 18,
+    borderRadius: 20,
   },
   retryBtnText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '700',
   },
   emptyTitle: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '700',
-    color: '#FFFFFF',
   },
   emptySubtitle: {
-    fontSize: 13,
-    color: '#8E8E93',
-    marginTop: 4,
+    fontSize: 13.5,
+    marginTop: 6,
     textAlign: 'center',
     paddingHorizontal: 20,
   },
+  inlineLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  inlineLoadingText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
   topResultSection: {
-    marginTop: 14,
+    marginTop: 4,
   },
   subSectionTitle: {
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: '700',
-    color: '#FFFFFF',
     marginBottom: 10,
+    letterSpacing: -0.3,
   },
   topResultCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1C1C1E',
-    borderRadius: 14,
+    borderRadius: 22,
     padding: 14,
-    borderWidth: 0.5,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 0.75,
     marginBottom: 18,
   },
   topResultArt: {
-    borderRadius: 34,
+    borderRadius: 33,
   },
   topResultInfo: {
     flex: 1,
@@ -922,73 +1249,67 @@ const styles = StyleSheet.create({
   topResultName: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#FFFFFF',
   },
   topResultCategory: {
     fontSize: 13,
-    color: '#8E8E93',
-    marginTop: 4,
+    marginTop: 3,
   },
   topResultPlayBtnWrap: {
-    borderRadius: 20,
+    borderRadius: 22,
     overflow: 'hidden',
   },
   topResultPlayBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
   matchedAlbumsSection: {
-    marginBottom: 16,
+    marginBottom: 18,
   },
-  matchedAlbumsScroll: {
+  albumsGrid: {
     flexDirection: 'row',
-    paddingVertical: 4,
+    flexWrap: 'wrap',
+    gap: 10,
   },
-  albumChipCard: {
-    width: 110,
-    marginRight: 12,
+  albumGridCard: {
+    width: TILE_WIDTH,
+    borderRadius: 16,
+    borderWidth: 0.75,
+    padding: 10,
   },
-  albumChipArt: {
-    borderRadius: 8,
-    marginBottom: 6,
+  albumGridArt: {
+    borderRadius: 12,
+    marginBottom: 8,
   },
   albumChipTitle: {
-    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '600',
   },
   albumChipArtist: {
-    color: '#8E8E93',
-    fontSize: 11,
+    fontSize: 11.5,
     marginTop: 2,
   },
   resultsListSection: {
-    marginTop: 6,
+    marginTop: 4,
   },
   songResultRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 4,
-    borderRadius: 10,
-  },
-  songResultRowActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
   },
   instantPlayBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 10,
   },
   songResultArt: {
-    borderRadius: 6,
+    borderRadius: 10,
   },
   songResultInfo: {
     flex: 1,
@@ -996,18 +1317,15 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   songResultTitle: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '600',
-    color: '#FFFFFF',
   },
   songResultArtist: {
-    fontSize: 12,
-    color: '#8E8E93',
+    fontSize: 12.5,
     marginTop: 2,
   },
   songResultDuration: {
     fontSize: 12,
-    color: '#71717A',
     marginRight: 6,
     fontVariant: ['tabular-nums'],
   },
@@ -1018,10 +1336,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
+    paddingHorizontal: 12,
   },
   playlistResultArt: {
-    borderRadius: 8,
+    borderRadius: 12,
   },
 });

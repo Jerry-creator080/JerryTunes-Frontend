@@ -17,7 +17,7 @@ module.exports = ({ config }) => {
   if (process.env.JERRYTUNES_TEST_BUILD === '1') {
     return {
       ...config,
-      name: 'JerryTunes Test',
+      name: 'JerryTunes',
       updates: {
         ...(config.updates || {}),
         enabled: false,

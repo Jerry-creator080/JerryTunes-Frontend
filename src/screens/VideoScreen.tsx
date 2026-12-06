@@ -41,7 +41,8 @@ export const VideoScreen = ({ route, navigation }: any) => {
     getLocalUri,
   } = useOffline();
   const { isFavorite, toggleFavorite } = useLibrary();
-  const { colors, palette, isDark } = useTheme();
+  const { colors, palette, typography, isDark } = useTheme();
+  const accentTextColor = isDark ? palette.brandRoseSoft : palette.brandMagentaDeep;
   const insets = useSafeAreaInsets();
 
   const [videoSource, setVideoSource] = useState<{ uri: string; headers?: Record<string, string> } | string | null>(null);
@@ -84,7 +85,7 @@ export const VideoScreen = ({ route, navigation }: any) => {
             setIsSubscribed(list.includes(track.artist));
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }
   }, [pauseAudio, track?.artist]);
 
@@ -329,7 +330,7 @@ export const VideoScreen = ({ route, navigation }: any) => {
           />
         ) : loadingStream ? (
           <View style={styles.centerViewport}>
-            <ActivityIndicator size="large" color={palette.brandElectricViolet} />
+            <ActivityIndicator size="large" color={colors.primary} />
             <Text style={styles.viewportMsg}>Loading video stream...</Text>
           </View>
         ) : (
@@ -351,9 +352,9 @@ export const VideoScreen = ({ route, navigation }: any) => {
 
         {/* 2X Speed Active Badge */}
         {is2xBoosting && (
-          <View style={styles.boostBadge}>
-            <Ionicons name="flash" size={15} color={palette.brandSoftLavender} style={{ marginRight: 4 }} />
-            <Text style={styles.boostBadgeText}>2X Speed</Text>
+          <View style={[styles.boostBadge, { borderColor: palette.brandPinkStart }]}>
+            <Ionicons name="flash" size={15} color={palette.brandRoseSoft} style={{ marginRight: 4 }} />
+            <Text style={[styles.boostBadgeText, { color: palette.brandRoseSoft }]}>2X Speed</Text>
           </View>
         )}
 
@@ -479,9 +480,9 @@ export const VideoScreen = ({ route, navigation }: any) => {
                   setIsScrubbing(false);
                   resetControlsTimer();
                 }}
-                minimumTrackTintColor={palette.brandElectricViolet}
+                minimumTrackTintColor={palette.brandPinkStart}
                 maximumTrackTintColor="rgba(255,255,255,0.28)"
-                thumbTintColor={palette.brandSoftLavender}
+                thumbTintColor={palette.brandRoseSoft}
               />
               <Text style={styles.timeText}>{formatTime(videoDurationSec)}</Text>
             </View>
@@ -495,7 +496,7 @@ export const VideoScreen = ({ route, navigation }: any) => {
         contentContainerStyle={{ paddingBottom: insets.bottom + 80 }}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={[styles.videoTitle, { color: colors.text }]}>{track.title}</Text>
+        <Text style={[styles.videoTitle, { color: colors.text, fontFamily: typography.families.bold }]}>{track.title}</Text>
         <Text style={[styles.videoStats, { color: colors.textSecondary }]}>
           {isOfflineVideo ? 'Offline Video' : 'JerryTunes Video'} • {track.artist || 'Creator'} •{' '}
           {track.duration || 'HD'}
@@ -514,9 +515,9 @@ export const VideoScreen = ({ route, navigation }: any) => {
             <Ionicons
               name={isFav ? 'heart' : 'heart-outline'}
               size={18}
-              color={isFav ? palette.brandElectricViolet : colors.text}
+              color={isFav ? colors.primary : colors.text}
             />
-            <Text style={[styles.pillText, { color: isFav ? palette.brandElectricViolet : colors.text }]}>
+            <Text style={[styles.pillText, { color: isFav ? accentTextColor : colors.text }]}>
               {isFav ? 'Liked' : 'Like'}
             </Text>
           </TouchableOpacity>
@@ -551,22 +552,22 @@ export const VideoScreen = ({ route, navigation }: any) => {
             }}
           >
             {isVideoDownloading ? (
-              <ActivityIndicator size="small" color={palette.brandElectricViolet} />
+              <ActivityIndicator size="small" color={colors.primary} />
             ) : (
               <Ionicons
                 name={isDown ? 'checkmark-circle' : 'arrow-down-circle-outline'}
                 size={18}
-                color={isDown ? palette.brandElectricViolet : colors.text}
+                color={isDown ? colors.primary : colors.text}
               />
             )}
-            <Text style={[styles.pillText, { color: isDown ? palette.brandElectricViolet : colors.text }]}>
+            <Text style={[styles.pillText, { color: isDown ? accentTextColor : colors.text }]}>
               {isVideoDownloading
                 ? dlPercent > 0
                   ? `${dlPercent}%`
                   : 'Saving...'
                 : isDown
-                ? 'Saved Offline'
-                : 'Download MP4'}
+                  ? 'Saved Offline'
+                  : 'Download MP4'}
             </Text>
           </TouchableOpacity>
 
@@ -576,7 +577,7 @@ export const VideoScreen = ({ route, navigation }: any) => {
               Share.share({
                 message: `Watch "${track.title}" by ${track.artist} on JerryTunes!`,
                 title: track.title,
-              }).catch(() => {})
+              }).catch(() => { })
             }
           >
             <Ionicons name="share-outline" size={18} color={colors.text} />
@@ -610,7 +611,7 @@ export const VideoScreen = ({ route, navigation }: any) => {
             style={[
               styles.subscribeBtn,
               {
-                backgroundColor: isSubscribed ? colors.primarySurface : palette.brandRoyalPurple,
+                backgroundColor: isSubscribed ? colors.primarySurface : colors.primary,
                 borderWidth: isSubscribed ? 1 : 0,
                 borderColor: colors.primaryBorder,
               },
@@ -621,11 +622,7 @@ export const VideoScreen = ({ route, navigation }: any) => {
               style={[
                 styles.subscribeText,
                 {
-                  color: isSubscribed
-                    ? isDark
-                      ? palette.brandSoftLavender
-                      : palette.brandRoyalPurple
-                    : '#FFFFFF',
+                  color: isSubscribed ? accentTextColor : '#FFFFFF',
                 },
               ]}
             >
@@ -711,9 +708,9 @@ const styles = StyleSheet.create({
     padding: 8,
   },
   mainPlayBtnShadow: {
-    shadowColor: palette.brandRoyalPurple,
+    shadowColor: palette.brandPinkStart,
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.45,
+    shadowOpacity: 0.4,
     shadowRadius: 10,
     elevation: 8,
   },
@@ -744,16 +741,16 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(15, 10, 28, 0.88)',
+    backgroundColor: 'rgba(15, 10, 20, 0.88)',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: palette.brandElectricViolet,
+    borderColor: palette.brandPinkStart,
     zIndex: 99,
   },
   boostBadgeText: {
-    color: palette.brandSoftLavender,
+    color: palette.brandRoseSoft,
     fontSize: 12,
     fontWeight: '700',
   },

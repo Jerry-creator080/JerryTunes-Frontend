@@ -42,7 +42,7 @@ export const SubscriptionScreen = ({ navigation }: any) => {
       <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.primaryBorder }]}>
         {features.map((feature, idx) => (
           <View key={idx} style={styles.featureRow}>
-            <Ionicons name="checkmark-circle" size={22} color={palette.brandElectricViolet} />
+            <Ionicons name="checkmark-circle" size={22} color={colors.primary} />
             <Text style={[styles.featureText, { color: colors.text }]}>{feature}</Text>
           </View>
         ))}

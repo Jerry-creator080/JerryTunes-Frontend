@@ -21,7 +21,9 @@ import { Artwork } from '../components/Artwork';
 import { TrackOptionsSheet } from '../components/TrackOptionsSheet';
 import { useTheme } from '../theme/useTheme';
 import { BrandGradient } from '../components/BrandGradient';
+import { SwipeBackView } from '../components/SwipeBackView';
 import { API_URL, fetchWithTimeout } from '../config/api';
+import { getMiniPlayerBottomOffset } from '../navigation/MainNavigator';
 
 const { width } = Dimensions.get('window');
 const ARTIST_HERO_HEIGHT = 260;
@@ -30,7 +32,8 @@ const FOLLOWED_ARTISTS_KEY = '@JerryTunes_followed_artists';
 export const ArtistScreen = ({ route, navigation }: any) => {
   const { artistName } = route.params || {};
   const insets = useSafeAreaInsets();
-  const { colors, palette, isDark } = useTheme();
+  const { colors, palette, typography, isDark } = useTheme();
+  const accentTextColor = isDark ? palette.brandRoseSoft : palette.brandMagentaDeep;
   const { playTrack, currentTrack } = useAudio();
   const { isDownloaded, isDownloading, downloadTrack, deleteTrack } = useOffline();
 
@@ -114,7 +117,7 @@ export const ArtistScreen = ({ route, navigation }: any) => {
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+    <SwipeBackView style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
       {/* Top Floating Navigation Header */}
       <View style={styles.topNav}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.navBackBtn}>
@@ -133,7 +136,7 @@ export const ArtistScreen = ({ route, navigation }: any) => {
 
       {loading ? (
         <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={palette.brandElectricViolet} />
+          <ActivityIndicator size="large" color={colors.primary} />
           <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Loading {artistName}...</Text>
         </View>
       ) : error ? (
@@ -141,7 +144,7 @@ export const ArtistScreen = ({ route, navigation }: any) => {
           <Ionicons name="alert-circle-outline" size={48} color={colors.danger} />
           <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>
           <TouchableOpacity
-            style={[styles.retryBtn, { backgroundColor: palette.brandRoyalPurple }]}
+            style={[styles.retryBtn, { backgroundColor: colors.primary }]}
             onPress={fetchArtistData}
           >
             <Text style={styles.retryBtnText}>Retry</Text>
@@ -150,7 +153,7 @@ export const ArtistScreen = ({ route, navigation }: any) => {
       ) : (
         <ScrollView
           style={styles.scroll}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 120 }}
+          contentContainerStyle={{ paddingBottom: getMiniPlayerBottomOffset(insets.bottom) + 84 }}
           showsVerticalScrollIndicator={false}
         >
           {/* Hero Artist Banner & Avatar */}
@@ -175,7 +178,7 @@ export const ArtistScreen = ({ route, navigation }: any) => {
               <Artwork url={artistProfile.artworkUrl} size={124} iconName="person" style={styles.avatarImage} />
             </View>
 
-            <Text style={[styles.artistNameText, { color: colors.text }]}>
+            <Text style={[styles.artistNameText, { color: colors.text, fontFamily: typography.families.extrabold }]}>
               {artistProfile.name || artistName}
             </Text>
             {artistProfile.genre ? (
@@ -201,18 +204,14 @@ export const ArtistScreen = ({ route, navigation }: any) => {
                 <Ionicons
                   name={isFollowing ? 'checkmark' : 'heart-outline'}
                   size={16}
-                  color={isFollowing ? palette.brandElectricViolet : colors.text}
+                  color={isFollowing ? colors.primary : colors.text}
                   style={{ marginRight: 6 }}
                 />
                 <Text
                   style={[
                     styles.followBtnText,
                     {
-                      color: isFollowing
-                        ? isDark
-                          ? palette.brandSoftLavender
-                          : palette.brandRoyalPurple
-                        : colors.text,
+                      color: isFollowing ? accentTextColor : colors.text,
                     },
                   ]}
                 >
@@ -242,7 +241,7 @@ export const ArtistScreen = ({ route, navigation }: any) => {
               <Ionicons
                 name="shuffle"
                 size={19}
-                color={isDark ? palette.brandSoftLavender : palette.brandRoyalPurple}
+                color={accentTextColor}
                 style={{ marginRight: 6 }}
               />
               <Text style={[styles.shuffleText, { color: colors.text }]}>Shuffle</Text>
@@ -277,11 +276,7 @@ export const ArtistScreen = ({ route, navigation }: any) => {
                         style={[
                           styles.popularTitle,
                           {
-                            color: isPlaying
-                              ? isDark
-                                ? palette.brandSoftLavender
-                                : palette.brandRoyalPurple
-                              : colors.text,
+                            color: isPlaying ? accentTextColor : colors.text,
                           },
                         ]}
                         numberOfLines={1}
@@ -312,12 +307,12 @@ export const ArtistScreen = ({ route, navigation }: any) => {
                       }}
                     >
                       {downloading ? (
-                        <ActivityIndicator size="small" color={palette.brandElectricViolet} />
+                        <ActivityIndicator size="small" color={colors.primary} />
                       ) : (
                         <Ionicons
                           name={downloaded ? 'checkmark-circle' : 'arrow-down-circle-outline'}
                           size={20}
-                          color={downloaded ? palette.brandElectricViolet : colors.textMuted}
+                          color={downloaded ? colors.primary : colors.textMuted}
                         />
                       )}
                     </TouchableOpacity>
@@ -456,7 +451,7 @@ export const ArtistScreen = ({ route, navigation }: any) => {
         track={selectedTrack}
         onClose={() => setSelectedTrack(null)}
       />
-    </View>
+    </SwipeBackView>
   );
 };
 
@@ -697,7 +692,7 @@ const styles = StyleSheet.create({
     marginRight: 14,
   },
   albumArtwork: {
-    borderRadius: 10,
+    borderRadius: 18,
     marginBottom: 8,
   },
   albumCardTitle: {

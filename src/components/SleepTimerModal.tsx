@@ -386,7 +386,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   startCustomText: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
   },

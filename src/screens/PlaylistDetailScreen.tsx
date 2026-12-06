@@ -19,6 +19,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TrackOptionsSheet } from '../components/TrackOptionsSheet';
 import { EmptyState } from '../components/EmptyState';
 import { ActionSheet } from '../components/ActionSheet';
+import { BrandGradient } from '../components/BrandGradient';
+import { SwipeBackView } from '../components/SwipeBackView';
+import { getMiniPlayerBottomOffset } from '../navigation/MainNavigator';
 
 export const PlaylistDetailScreen = ({ route, navigation }: any) => {
   const [selectedTrack, setSelectedTrack] = useState<any>(null);
@@ -27,7 +30,8 @@ export const PlaylistDetailScreen = ({ route, navigation }: any) => {
   const [renameText, setRenameText] = useState('');
 
   const { playlistId } = route.params;
-  const { colors } = useTheme();
+  const { colors, palette, isDark } = useTheme();
+  const accentTextColor = isDark ? palette.brandRoseSoft : palette.brandMagentaDeep;
   const { playTrack } = useAudio();
   const { playlists, removeTrackFromPlaylist, deletePlaylist, renamePlaylist } = useLibrary();
   const insets = useSafeAreaInsets();
@@ -36,7 +40,7 @@ export const PlaylistDetailScreen = ({ route, navigation }: any) => {
 
   if (!playlist) {
     return (
-      <View
+      <SwipeBackView
         style={[
           styles.container,
           { backgroundColor: colors.background, justifyContent: 'center', alignItems: 'center' },
@@ -46,7 +50,7 @@ export const PlaylistDetailScreen = ({ route, navigation }: any) => {
         <TouchableOpacity onPress={() => navigation.goBack()} style={{ marginTop: 20 }}>
           <Text style={{ color: colors.primary }}>Go Back</Text>
         </TouchableOpacity>
-      </View>
+      </SwipeBackView>
     );
   }
 
@@ -104,7 +108,7 @@ export const PlaylistDetailScreen = ({ route, navigation }: any) => {
   ];
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+    <SwipeBackView style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={{ padding: 8 }}>
           <Ionicons name="chevron-back" size={28} color={colors.text} />
@@ -129,19 +133,21 @@ export const PlaylistDetailScreen = ({ route, navigation }: any) => {
           playlist.tracks.length > 0 ? (
             <View style={styles.actionsRow}>
               <TouchableOpacity
-                style={[styles.actionBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                style={styles.playAllWrap}
                 onPress={handlePlayAll}
-                activeOpacity={0.8}
+                activeOpacity={0.85}
               >
-                <Ionicons name="play" size={18} color={colors.text} style={{ marginRight: 6 }} />
-                <Text style={[styles.actionBtnText, { color: colors.text }]}>Play All</Text>
+                <BrandGradient style={styles.playAllGradient}>
+                  <Ionicons name="play" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+                  <Text style={[styles.actionBtnText, { color: '#FFFFFF' }]}>Play All</Text>
+                </BrandGradient>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.actionBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
                 onPress={handleShufflePlay}
                 activeOpacity={0.8}
               >
-                <Ionicons name="shuffle" size={18} color={colors.text} style={{ marginRight: 6 }} />
+                <Ionicons name="shuffle" size={18} color={accentTextColor} style={{ marginRight: 6 }} />
                 <Text style={[styles.actionBtnText, { color: colors.text }]}>Shuffle</Text>
               </TouchableOpacity>
             </View>
@@ -171,7 +177,7 @@ export const PlaylistDetailScreen = ({ route, navigation }: any) => {
             </TouchableOpacity>
           </View>
         )}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}
+        contentContainerStyle={{ paddingBottom: getMiniPlayerBottomOffset(insets.bottom) + 84 }}
         ListEmptyComponent={
           <EmptyState
             icon="musical-notes-outline"
@@ -229,7 +235,7 @@ export const PlaylistDetailScreen = ({ route, navigation }: any) => {
           </View>
         </TouchableWithoutFeedback>
       </Modal>
-    </View>
+    </SwipeBackView>
   );
 };
 
@@ -253,14 +259,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
+  playAllWrap: {
+    flex: 1,
+    borderRadius: 24,
+    overflow: 'hidden',
+  },
+  playAllGradient: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 46,
+    borderRadius: 24,
+  },
   actionBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 0.5,
+    height: 46,
+    borderRadius: 24,
+    borderWidth: 0.75,
   },
   actionBtnText: {
     fontSize: 15,

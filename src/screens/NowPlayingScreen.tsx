@@ -1,16 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  Dimensions,
-  FlatList,
-  Alert,
-  Animated,
-  PanResponder,
-  ActivityIndicator,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Dimensions, FlatList, Alert, Animated, PanResponder, ActivityIndicator, Platform } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { useAudio } from '../context/AudioContext';
 import { useLibrary } from '../context/LibraryContext';
 import { useSleepTimer } from '../context/SleepTimerContext';
@@ -103,7 +93,8 @@ export const NowPlayingScreen = () => {
   const { remainingMinutes, isEndOfTrack, timerEndMs } = useSleepTimer();
   const { isDownloaded, isDownloading, downloadTrack, deleteTrack } = useOffline();
   const { streamingQuality, equalizerPreset, getQualityLabel, getPresetLabel } = useAudioSettings();
-  const { colors, palette, isDark } = useTheme();
+  const { colors, palette, typography, isDark } = useTheme();
+  const accentTextColor = isDark ? palette.brandRoseSoft : palette.brandMagentaDeep;
 
   const [showOptionsSheet, setShowOptionsSheet] = useState(false);
   const [showSleepTimerModal, setShowSleepTimerModal] = useState(false);
@@ -356,7 +347,7 @@ export const NowPlayingScreen = () => {
       <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top, justifyContent: 'center', alignItems: 'center' }]}>
         <Text style={{ color: colors.text, fontSize: 16, marginBottom: 16 }}>No track playing</Text>
         <TouchableOpacity
-          style={[styles.retryPillBtn, { backgroundColor: palette.brandRoyalPurple }]}
+          style={[styles.retryPillBtn, { backgroundColor: colors.primary }]}
           onPress={() => navigation.goBack()}
         >
           <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Close</Text>
@@ -541,7 +532,7 @@ export const NowPlayingScreen = () => {
 
             <View style={styles.trackInfoRow}>
               <View style={styles.trackTitleCol}>
-                <Text style={[styles.songTitle, { color: colors.text }]} numberOfLines={1}>
+                <Text style={[styles.songTitle, { color: colors.text, fontFamily: typography.families.bold }]} numberOfLines={1}>
                   {currentTrack.title}
                 </Text>
                 <TouchableOpacity
@@ -581,13 +572,13 @@ export const NowPlayingScreen = () => {
                     <Ionicons
                       name="musical-notes"
                       size={10}
-                      color={isDark ? palette.brandSoftLavender : palette.brandRoyalPurple}
+                      color={accentTextColor}
                       style={{ marginRight: 4 }}
                     />
                     <Text
                       style={[
                         styles.qualityPillText,
-                        { color: isDark ? palette.brandSoftLavender : palette.brandRoyalPurple },
+                        { color: accentTextColor },
                       ]}
                     >
                       {isCurrentDownloaded
@@ -627,7 +618,7 @@ export const NowPlayingScreen = () => {
                 <Ionicons
                   name={isFav ? 'heart' : 'heart-outline'}
                   size={28}
-                  color={isFav ? palette.brandElectricViolet : colors.text}
+                  color={isFav ? colors.primary : colors.text}
                 />
               </TouchableOpacity>
             </View>
@@ -652,7 +643,7 @@ export const NowPlayingScreen = () => {
                 <Ionicons
                   name={isFav ? 'heart' : 'heart-outline'}
                   size={22}
-                  color={isFav ? palette.brandElectricViolet : colors.text}
+                  color={isFav ? colors.primary : colors.text}
                 />
               </TouchableOpacity>
             </View>
@@ -687,7 +678,7 @@ export const NowPlayingScreen = () => {
                 <Ionicons
                   name={isFav ? 'heart' : 'heart-outline'}
                   size={22}
-                  color={isFav ? palette.brandElectricViolet : colors.text}
+                  color={isFav ? colors.primary : colors.text}
                 />
               </TouchableOpacity>
             </View>
@@ -697,7 +688,7 @@ export const NowPlayingScreen = () => {
                 style={[
                   styles.actionPill,
                   { backgroundColor: colors.pillBackground },
-                  shuffleMode && { backgroundColor: palette.brandRoyalPurple },
+                  shuffleMode && { backgroundColor: colors.primary },
                 ]}
                 onPress={toggleShuffle}
                 activeOpacity={0.7}
@@ -713,7 +704,7 @@ export const NowPlayingScreen = () => {
                 style={[
                   styles.actionPill,
                   { backgroundColor: colors.pillBackground },
-                  repeatMode !== 'none' && { backgroundColor: palette.brandRoyalPurple },
+                  repeatMode !== 'none' && { backgroundColor: colors.primary },
                 ]}
                 onPress={toggleRepeat}
                 activeOpacity={0.7}
@@ -729,7 +720,7 @@ export const NowPlayingScreen = () => {
                 style={[
                   styles.actionPill,
                   { backgroundColor: colors.pillBackground },
-                  autoplay && { backgroundColor: palette.brandRoyalPurple },
+                  autoplay && { backgroundColor: colors.primary },
                 ]}
                 onPress={() => setAutoplay(!autoplay)}
                 activeOpacity={0.7}
@@ -766,14 +757,14 @@ export const NowPlayingScreen = () => {
                 <Ionicons
                   name="arrow-undo-circle"
                   size={20}
-                  color={palette.brandElectricViolet}
+                  color={colors.primary}
                   style={{ marginRight: 8 }}
                 />
                 <Text style={[styles.undoText, { color: colors.text }]}>
                   {undoAction.type === 'clear' ? 'Queue cleared' : 'Song removed'}
                 </Text>
                 <TouchableOpacity onPress={handleUndo} style={styles.undoButton}>
-                  <Text style={[styles.undoButtonText, { color: palette.brandElectricViolet }]}>Undo</Text>
+                  <Text style={[styles.undoButtonText, { color: accentTextColor }]}>Undo</Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -850,9 +841,9 @@ export const NowPlayingScreen = () => {
                 setIsScrubbing(false);
               }, 500);
             }}
-            minimumTrackTintColor={palette.brandElectricViolet}
+            minimumTrackTintColor={colors.primary}
             maximumTrackTintColor={colors.border}
-            thumbTintColor={isDark ? palette.brandSoftLavender : palette.brandRoyalPurple}
+            thumbTintColor={isDark ? palette.brandRoseSoft : colors.primary}
           />
           <View style={styles.timeRow}>
             <Text style={[styles.timeLabel, { color: colors.textMuted }]}>{formatTime(displayPosition)}</Text>
@@ -884,6 +875,9 @@ export const NowPlayingScreen = () => {
           <TouchableOpacity
             style={styles.largePlayBtnWrap}
             onPress={() => {
+              if (Platform.OS !== 'web') {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              }
               if (playerState === 'error') retryPlayback();
               else if (isPlaying || isBuffering) pause();
               else resume();
@@ -933,9 +927,9 @@ export const NowPlayingScreen = () => {
             maximumValue={1}
             value={volume}
             onValueChange={handleVolumeChange}
-            minimumTrackTintColor={palette.brandElectricViolet}
+            minimumTrackTintColor={colors.primary}
             maximumTrackTintColor={colors.border}
-            thumbTintColor={isDark ? palette.brandSoftLavender : palette.brandRoyalPurple}
+            thumbTintColor={isDark ? palette.brandRoseSoft : colors.primary}
           />
           <Ionicons name="volume-high" size={17} color={colors.textMuted} />
         </View>
@@ -945,7 +939,7 @@ export const NowPlayingScreen = () => {
             style={[
               styles.actionBtn,
               viewMode === 'lyrics' && {
-                backgroundColor: palette.brandRoyalPurple,
+                backgroundColor: colors.primary,
               },
             ]}
             onPress={() => setViewMode(viewMode === 'lyrics' ? 'artwork' : 'lyrics')}
@@ -972,7 +966,7 @@ export const NowPlayingScreen = () => {
             style={[
               styles.actionBtn,
               viewMode === 'queue' && {
-                backgroundColor: palette.brandRoyalPurple,
+                backgroundColor: colors.primary,
               },
             ]}
             onPress={() => setViewMode(viewMode === 'queue' ? 'artwork' : 'queue')}
@@ -1113,7 +1107,7 @@ const styles = StyleSheet.create({
     elevation: 12,
   },
   artwork: {
-    borderRadius: 16,
+    borderRadius: 24,
   },
   trackInfoRow: {
     flexDirection: 'row',
@@ -1356,16 +1350,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   largePlayBtnWrap: {
-    shadowColor: palette.brandRoyalPurple,
+    shadowColor: palette.brandPinkStart,
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
+    shadowOpacity: 0.35,
+    shadowRadius: 14,
     elevation: 10,
   },
   largePlayBtn: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
+    width: 70,
+    height: 70,
+    borderRadius: 35,
     alignItems: 'center',
     justifyContent: 'center',
   },

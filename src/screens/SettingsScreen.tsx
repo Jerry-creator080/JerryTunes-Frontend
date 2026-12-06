@@ -28,10 +28,13 @@ import { ActionSheet } from '../components/ActionSheet';
 import { SleepTimerModal } from '../components/SleepTimerModal';
 import { BrandGradient } from '../components/BrandGradient';
 import { JerryTunesLogo } from '../components/JerryTunesLogo';
+import { OnboardingScreen } from './OnboardingScreen';
+import { useUserPreferences } from '../context/UserPreferencesContext';
 import { useNavigation } from '@react-navigation/native';
+import { getMiniPlayerBottomOffset } from '../navigation/MainNavigator';
 
 export const SettingsScreen = () => {
-  const { colors, palette, spacing, typography } = useTheme();
+  const { colors, palette, typography } = useTheme();
   const {
     themePreference,
     setThemePreference,
@@ -49,6 +52,7 @@ export const SettingsScreen = () => {
   const { remainingMinutes, isEndOfTrack, timerEndMs } = useSleepTimer();
   const { isOfflineOnly, setOfflineOnly, offlineTracks, downloadedAlbums } = useOffline();
   const { favorites, playlists, importLibraryBackup } = useLibrary();
+  const { country, musicLanguages, musicGenres } = useUserPreferences();
   const {
     streamingQuality,
     downloadQuality,
@@ -65,7 +69,11 @@ export const SettingsScreen = () => {
   const [showDownloadQualityModal, setShowDownloadQualityModal] = useState(false);
   const [showEqModal, setShowEqModal] = useState(false);
   const [showBackupModal, setShowBackupModal] = useState(false);
+  const [showPrefsModal, setShowPrefsModal] = useState(false);
   const [restoreJsonText, setRestoreJsonText] = useState('');
+
+  const accentTextColor = isDark ? palette.brandRoseSoft : palette.brandMagentaDeep;
+  const scrollBottomPad = getMiniPlayerBottomOffset(insets.bottom) + 84;
 
   const themeStyles: {
     id: ThemeStyle;
@@ -76,25 +84,25 @@ export const SettingsScreen = () => {
     {
       id: 'liquid_glass',
       name: 'Liquid Glass',
-      subtitle: 'Translucent glass surfaces, layered reflections & soft blur',
+      subtitle: 'Translucent glass surfaces, specular borders & depth',
       icon: 'water-outline',
     },
     {
       id: 'ios',
       name: 'iOS Inspired',
-      subtitle: 'Clean Apple interface, subtle translucency & smooth curves',
+      subtitle: 'Clean Apple layers, subtle translucency & soft curves',
       icon: 'phone-portrait-outline',
     },
     {
       id: 'macos',
       name: 'macOS Inspired',
-      subtitle: 'Desktop-style panels, refined spacing & subtle depth',
+      subtitle: 'Desktop-style panels, refined spacing & depth',
       icon: 'laptop-outline',
     },
     {
       id: 'classic',
       name: 'Classic JerryTunes',
-      subtitle: 'Original solid high-contrast interface',
+      subtitle: 'Solid high-contrast expressive cards',
       icon: 'cube-outline',
     },
   ];
@@ -114,31 +122,31 @@ export const SettingsScreen = () => {
   ];
 
   const qualityOptions = (onSelect: (q: AudioQuality) => void) => [
-    { label: "Normal (128 kbps) — Data Saver", onPress: () => onSelect('normal') },
-    { label: "High (256 kbps) — Standard High Quality", onPress: () => onSelect('high') },
-    { label: "Ultra HD (320 kbps) — Studio Master Quality", onPress: () => onSelect('ultra') },
+    { label: 'Normal (128 kbps) — Data Saver', onPress: () => onSelect('normal') },
+    { label: 'High (256 kbps) — Standard High Quality', onPress: () => onSelect('high') },
+    { label: 'Ultra HD (320 kbps) — Studio Master Quality', onPress: () => onSelect('ultra') },
   ];
 
   const eqOptions = [
-    { label: "Flat (Balanced)", onPress: () => setEqualizerPreset('flat') },
-    { label: "Bass Boost ⚡ (Punchy Low-end)", onPress: () => setEqualizerPreset('bass_boost') },
-    { label: "Vocal Clarity 🎤 (Crisp Vocals)", onPress: () => setEqualizerPreset('vocal') },
-    { label: "Acoustic 🎸 (Warm Instruments)", onPress: () => setEqualizerPreset('acoustic') },
-    { label: "Rock & Drive 🎸 (Mid-forward Energy)", onPress: () => setEqualizerPreset('rock') },
-    { label: "Electronic / Dance 🎛️ (Sub-bass & Treble)", onPress: () => setEqualizerPreset('electronic') },
-    { label: "Classical / Orchestral 🎻 (Dynamic Range)", onPress: () => setEqualizerPreset('classical') },
+    { label: 'Flat (Balanced)', onPress: () => setEqualizerPreset('flat') },
+    { label: 'Bass Boost (Punchy Low-end)', onPress: () => setEqualizerPreset('bass_boost') },
+    { label: 'Vocal Clarity (Crisp Vocals)', onPress: () => setEqualizerPreset('vocal') },
+    { label: 'Acoustic (Warm Instruments)', onPress: () => setEqualizerPreset('acoustic') },
+    { label: 'Rock & Drive (Mid-forward Energy)', onPress: () => setEqualizerPreset('rock') },
+    { label: 'Electronic / Dance (Sub-bass & Treble)', onPress: () => setEqualizerPreset('electronic') },
+    { label: 'Classical / Orchestral (Dynamic Range)', onPress: () => setEqualizerPreset('classical') },
   ];
 
   const handleShare = async () => {
     if (Platform.OS === 'web') {
-      window.alert("Share JerryTunes: https://jerrytunes.app");
+      window.alert('Share JerryTunes: https://jerrytunes.app');
     } else {
       try {
         await Share.share({
           message: 'Check out JerryTunes — stream & download your favorite music!',
           title: 'JerryTunes',
         });
-      } catch (e) {
+      } catch {
         // Ignored
       }
     }
@@ -205,9 +213,9 @@ export const SettingsScreen = () => {
 
   const handleRate = () => {
     if (Platform.OS === 'web') {
-      window.alert("Thank you for using JerryTunes!");
+      window.alert('Thank you for using JerryTunes!');
     } else {
-      Alert.alert("Rate App", "Thank you for rating JerryTunes 5 stars!");
+      Alert.alert('Rate App', 'Thank you for rating JerryTunes 5 stars!');
     }
   };
 
@@ -228,73 +236,147 @@ export const SettingsScreen = () => {
     title: string,
     subtitle?: string,
     onPress?: () => void,
-    iconColor?: string
+    badgeColor?: string,
+    isLast = false
   ) => (
     <TouchableOpacity
-      style={[styles.row, { borderBottomColor: colors.border }]}
+      style={[
+        styles.row,
+        !isLast && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+      ]}
       onPress={onPress}
-      activeOpacity={0.7}
+      activeOpacity={0.72}
     >
       <View style={styles.rowLeft}>
-        <Ionicons
-          name={icon}
-          size={22}
-          color={iconColor || colors.textSecondary}
-          style={{ marginRight: spacing.md }}
-        />
+        <View
+          style={[
+            styles.rowIconBadge,
+            { backgroundColor: badgeColor ? `${badgeColor}20` : colors.primarySurface },
+          ]}
+        >
+          <Ionicons name={icon} size={19} color={badgeColor || accentTextColor} />
+        </View>
         <View style={{ flex: 1 }}>
-          <Text style={[styles.rowTitle, { color: colors.text, fontSize: typography.sizes.md }]}>{title}</Text>
+          <Text
+            style={[
+              styles.rowTitle,
+              { color: colors.text, fontSize: 15.5, fontFamily: typography.families.semibold },
+            ]}
+          >
+            {title}
+          </Text>
           {subtitle && (
-            <Text style={[styles.rowSubtitle, { color: colors.primary }]}>{subtitle}</Text>
+            <Text style={[styles.rowSubtitle, { color: accentTextColor }]} numberOfLines={2}>
+              {subtitle}
+            </Text>
           )}
         </View>
       </View>
-      <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+      <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
     </TouchableOpacity>
   );
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
-      {/* Top Header with Back button */}
-      <View style={[styles.navBar, { borderBottomColor: colors.border }]}>
+      {/* Koda-style Header */}
+      <View style={styles.navBar}>
         <TouchableOpacity
           onPress={() => navigation.goBack()}
-          style={styles.navBackBtn}
-          activeOpacity={0.7}
-          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          style={[styles.navBackBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          activeOpacity={0.75}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
-          <Ionicons name="chevron-back" size={26} color={colors.text} />
+          <Ionicons name="chevron-back" size={22} color={colors.text} />
         </TouchableOpacity>
-        <Text style={[styles.navTitle, { color: colors.text }]}>Settings</Text>
-        <View style={{ width: 40 }} />
+        <Text
+          style={[
+            styles.navTitle,
+            { color: colors.text, fontFamily: typography.families.extrabold },
+          ]}
+        >
+          Settings
+        </Text>
+        <View style={{ width: 38 }} />
       </View>
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 110 }}
+        contentContainerStyle={{ paddingBottom: scrollBottomPad }}
         showsVerticalScrollIndicator={false}
       >
         {/* Official Brand Hero Card */}
-        <View style={[styles.brandBannerCard, { backgroundColor: colors.surface, borderColor: colors.primaryBorder }]}>
+        <View
+          style={[
+            styles.brandBannerCard,
+            { backgroundColor: colors.surface, borderColor: colors.primaryBorder },
+          ]}
+        >
           <JerryTunesLogo size="md" isDark={isDark} />
           <Text style={[styles.brandBannerSub, { color: colors.textSecondary }]}>
             {favorites.length} liked songs • {playlists.length} playlists • {offlineTracks.length} offline files
           </Text>
         </View>
 
+        {/* Personalization & Region */}
+        <Text style={[styles.groupHeader, { color: colors.textSecondary }]}>PERSONALIZATION & REGION</Text>
+        <View style={[styles.groupedCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          {renderRow(
+            'globe-outline',
+            'Country & Region',
+            country ? `${country.flag} ${country.name}` : 'Not selected',
+            () => setShowPrefsModal(true)
+          )}
+          {renderRow(
+            'language-outline',
+            'Music Languages',
+            musicLanguages.length > 0 ? musicLanguages.join(', ') : 'All music languages',
+            () => setShowPrefsModal(true)
+          )}
+          {renderRow(
+            'musical-notes-outline',
+            'Favorite Genres',
+            musicGenres.length > 0 ? musicGenres.join(', ') : 'Open discovery',
+            () => setShowPrefsModal(true),
+            undefined,
+            true
+          )}
+        </View>
+
         {/* Playback & Offline Mode */}
         <Text style={[styles.groupHeader, { color: colors.textSecondary }]}>PLAYBACK & OFFLINE</Text>
-        <View style={[styles.section, { backgroundColor: colors.surface }]}>
-          <View style={[styles.row, { borderBottomColor: colors.border }]}>
+        <View style={[styles.groupedCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View
+            style={[
+              styles.row,
+              { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+            ]}
+          >
             <View style={styles.rowLeft}>
-              <Ionicons
-                name={isOfflineOnly ? "cloud-offline" : "cloud-outline"}
-                size={22}
-                color={isOfflineOnly ? "#FF9500" : colors.textSecondary}
-                style={{ marginRight: spacing.md }}
-              />
+              <View
+                style={[
+                  styles.rowIconBadge,
+                  {
+                    backgroundColor: isOfflineOnly
+                      ? 'rgba(245, 158, 11, 0.16)'
+                      : colors.primarySurface,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={isOfflineOnly ? 'cloud-offline' : 'cloud-outline'}
+                  size={19}
+                  color={isOfflineOnly ? palette.amber : accentTextColor}
+                />
+              </View>
               <View style={{ flex: 1, paddingRight: 8 }}>
-                <Text style={[styles.rowTitle, { color: colors.text, fontSize: typography.sizes.md }]}>Offline Mode Only</Text>
+                <Text
+                  style={[
+                    styles.rowTitle,
+                    { color: colors.text, fontSize: 15.5, fontFamily: typography.families.semibold },
+                  ]}
+                >
+                  Offline Mode Only
+                </Text>
                 <Text style={[styles.rowDesc, { color: colors.textSecondary }]}>
                   Only play and show downloaded tracks & albums
                 </Text>
@@ -303,7 +385,7 @@ export const SettingsScreen = () => {
             <Switch
               value={isOfflineOnly}
               onValueChange={setOfflineOnly}
-              trackColor={{ false: '#3A3A3C', true: colors.primary }}
+              trackColor={{ false: colors.surfaceElevated, true: colors.primary }}
               thumbColor="#FFFFFF"
             />
           </View>
@@ -313,13 +395,14 @@ export const SettingsScreen = () => {
             'Sleep Timer',
             getSleepTimerSummary(),
             () => setShowSleepTimerModal(true),
-            (timerEndMs || isEndOfTrack) ? colors.primary : undefined
+            timerEndMs || isEndOfTrack ? palette.brandPinkStart : undefined,
+            true
           )}
         </View>
 
-        {/* Audio Quality & Equalizer */}
+        {/* Audio Quality & Sound */}
         <Text style={[styles.groupHeader, { color: colors.textSecondary }]}>AUDIO QUALITY & SOUND</Text>
-        <View style={[styles.section, { backgroundColor: colors.surface }]}>
+        <View style={[styles.groupedCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {renderRow(
             'wifi-outline',
             'Streaming Quality',
@@ -336,15 +419,16 @@ export const SettingsScreen = () => {
             'options-outline',
             'Sound Profile Label',
             `${getPresetLabel(equalizerPreset)} (tag only — device DSP uses Android system EQ)`,
-            () => setShowEqModal(true)
+            () => setShowEqModal(true),
+            undefined,
+            true
           )}
         </View>
 
-        {/* Appearance & Theme Section (Requirement 9) */}
-        <Text style={[styles.groupHeader, { color: colors.textSecondary }]}>APPEARANCE & THEME</Text>
-        
-        {/* Color Scheme Picker */}
-        <View style={[styles.cardSection, { backgroundColor: colors.surface }]}>
+        {/* Appearance & Theme */}
+        <Text style={[styles.groupHeader, { color: colors.textSecondary }]}>LOOK AND FEEL</Text>
+
+        <View style={[styles.groupedCard, styles.cardPad, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Text style={[styles.cardSectionLabel, { color: colors.textSecondary }]}>COLOR MODE</Text>
           <View style={styles.colorSchemeRow}>
             {colorSchemes.map((item) => {
@@ -352,38 +436,39 @@ export const SettingsScreen = () => {
               return (
                 <TouchableOpacity
                   key={item.id}
-                  style={[
-                    styles.colorSchemePill,
-                    {
-                      backgroundColor: isSelected ? colors.primary : isDark ? '#2C2C2E' : '#E5E5EA',
-                      borderColor: isSelected ? colors.primary : colors.border,
-                    }
-                  ]}
+                  style={styles.colorSchemeWrap}
                   onPress={() => setThemePreference(item.id)}
-                  activeOpacity={0.7}
+                  activeOpacity={0.8}
                 >
-                  <Ionicons
-                    name={item.icon}
-                    size={16}
-                    color={isSelected ? '#FFFFFF' : colors.textSecondary}
-                    style={{ marginRight: 6 }}
-                  />
-                  <Text
-                    style={[
-                      styles.colorSchemeText,
-                      { color: isSelected ? '#FFFFFF' : colors.text }
-                    ]}
-                  >
-                    {item.label}
-                  </Text>
+                  {isSelected ? (
+                    <BrandGradient style={styles.colorSchemePill}>
+                      <Ionicons name={item.icon} size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
+                      <Text style={[styles.colorSchemeText, { color: '#FFFFFF' }]}>{item.label}</Text>
+                    </BrandGradient>
+                  ) : (
+                    <View
+                      style={[
+                        styles.colorSchemePill,
+                        { backgroundColor: colors.surfaceElevated, borderColor: colors.border, borderWidth: 0.75 },
+                      ]}
+                    >
+                      <Ionicons name={item.icon} size={16} color={colors.textSecondary} style={{ marginRight: 6 }} />
+                      <Text style={[styles.colorSchemeText, { color: colors.text }]}>{item.label}</Text>
+                    </View>
+                  )}
                 </TouchableOpacity>
               );
             })}
           </View>
         </View>
 
-        {/* Theme Style Grid */}
-        <View style={[styles.cardSection, { backgroundColor: colors.surface, marginTop: 10 }]}>
+        <View
+          style={[
+            styles.groupedCard,
+            styles.cardPad,
+            { backgroundColor: colors.surface, borderColor: colors.border, marginTop: 10 },
+          ]}
+        >
           <Text style={[styles.cardSectionLabel, { color: colors.textSecondary }]}>DESIGN THEME</Text>
           <View style={styles.themeGrid}>
             {themeStyles.map((item) => {
@@ -394,25 +479,27 @@ export const SettingsScreen = () => {
                   style={[
                     styles.themeCard,
                     {
-                      backgroundColor: isDark ? '#1C1C1E' : '#F2F2F7',
+                      backgroundColor: isSelected ? colors.primarySurface : colors.surfaceElevated,
                       borderColor: isSelected ? colors.primary : 'transparent',
                     },
-                    isSelected && styles.themeCardActive,
                   ]}
                   onPress={() => setThemeStyle(item.id)}
-                  activeOpacity={0.7}
+                  activeOpacity={0.78}
                 >
                   <View style={styles.themeCardHeader}>
-                    <View style={[styles.themeIconBox, { backgroundColor: isSelected ? colors.primary : isDark ? '#2C2C2E' : '#E5E5EA' }]}>
+                    <View
+                      style={[
+                        styles.themeIconBox,
+                        { backgroundColor: isSelected ? colors.primary : colors.surface },
+                      ]}
+                    >
                       <Ionicons
                         name={item.icon}
                         size={18}
-                        color={isSelected ? '#FFFFFF' : colors.primary}
+                        color={isSelected ? '#FFFFFF' : accentTextColor}
                       />
                     </View>
-                    {isSelected && (
-                      <Ionicons name="checkmark-circle" size={18} color={colors.primary} />
-                    )}
+                    {isSelected && <Ionicons name="checkmark-circle" size={18} color={colors.primary} />}
                   </View>
                   <Text style={[styles.themeCardTitle, { color: colors.text }]}>{item.name}</Text>
                   <Text style={[styles.themeCardSubtitle, { color: colors.textSecondary }]} numberOfLines={2}>
@@ -424,19 +511,24 @@ export const SettingsScreen = () => {
           </View>
         </View>
 
-        {/* Liquid Glass Opacity Slider */}
-        <View style={[styles.cardSection, { backgroundColor: colors.surface, marginTop: 10 }]}>
+        <View
+          style={[
+            styles.groupedCard,
+            styles.cardPad,
+            { backgroundColor: colors.surface, borderColor: colors.border, marginTop: 10 },
+          ]}
+        >
           <View style={styles.sliderHeaderRow}>
             <View style={{ flex: 1, paddingRight: 8 }}>
               <Text style={[styles.cardSectionLabel, { color: colors.textSecondary, marginBottom: 2 }]}>
                 LIQUID GLASS OPACITY
               </Text>
               <Text style={[styles.sliderDesc, { color: colors.textSecondary }]}>
-                Controls translucency of mini-player, tabs & panels
+                Controls translucency of mini-player, nav pill & panels
               </Text>
             </View>
-            <View style={[styles.percentageBadge, { backgroundColor: isDark ? '#2C2C2E' : '#E5E5EA' }]}>
-              <Text style={[styles.percentageText, { color: colors.primary }]}>
+            <View style={[styles.percentageBadge, { backgroundColor: colors.primarySurface }]}>
+              <Text style={[styles.percentageText, { color: accentTextColor }]}>
                 {Math.round(glassOpacity * 100)}%
               </Text>
             </View>
@@ -450,11 +542,10 @@ export const SettingsScreen = () => {
             value={glassOpacity}
             onValueChange={(val) => setGlassOpacity(val)}
             minimumTrackTintColor={colors.primary}
-            maximumTrackTintColor={isDark ? '#3A3A3C' : '#D1D1D6'}
-            thumbTintColor="#FFFFFF"
+            maximumTrackTintColor={colors.border}
+            thumbTintColor={isDark ? palette.brandRoseSoft : colors.primary}
           />
 
-          {/* Quick Presets */}
           <View style={styles.presetRow}>
             {opacityPresets.map((preset) => {
               const isSelected = Math.abs(glassOpacity - preset.value) < 0.04;
@@ -466,15 +557,15 @@ export const SettingsScreen = () => {
                     {
                       borderColor: isSelected ? colors.primary : colors.border,
                       backgroundColor: isSelected ? colors.primarySurface : 'transparent',
-                    }
+                    },
                   ]}
                   onPress={() => setGlassOpacity(preset.value)}
-                  activeOpacity={0.7}
+                  activeOpacity={0.75}
                 >
                   <Text
                     style={[
                       styles.presetChipText,
-                      { color: isSelected ? colors.primary : colors.textSecondary }
+                      { color: isSelected ? accentTextColor : colors.textSecondary },
                     ]}
                   >
                     {preset.label}
@@ -484,11 +575,10 @@ export const SettingsScreen = () => {
             })}
           </View>
 
-          {/* Live Glass Preview Card */}
           <View style={[styles.previewCard, getGlassStyle('card')]}>
             <View style={styles.previewHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Ionicons name="sparkles" size={16} color={colors.primary} style={{ marginRight: 6 }} />
+                <Ionicons name="sparkles" size={16} color={accentTextColor} style={{ marginRight: 6 }} />
                 <Text style={[styles.previewTitle, { color: colors.text }]}>Live Glass Surface</Text>
               </View>
               <Text style={[styles.previewBadgeText, { color: colors.textSecondary }]}>
@@ -496,14 +586,14 @@ export const SettingsScreen = () => {
               </Text>
             </View>
             <Text style={[styles.previewBody, { color: colors.textSecondary }]}>
-              Text and audio controls dynamically adapt contrast and blur for optimal readability at {Math.round(glassOpacity * 100)}% opacity.
+              Text and audio controls dynamically adapt contrast and translucency at {Math.round(glassOpacity * 100)}% opacity.
             </Text>
           </View>
         </View>
 
         {/* Account & Library */}
         <Text style={[styles.groupHeader, { color: colors.textSecondary }]}>ACCOUNT & LIBRARY</Text>
-        <View style={[styles.section, { backgroundColor: colors.surface }]}>
+        <View style={[styles.groupedCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {renderRow(
             'cloud-upload-outline',
             'Backup & Restore',
@@ -515,19 +605,20 @@ export const SettingsScreen = () => {
             'JerryTunes Membership',
             'All-Access Preview',
             () => navigation.navigate('Subscription'),
-            palette.brandElectricViolet
+            palette.brandPinkStart,
+            true
           )}
         </View>
 
         {/* About & Support */}
         <Text style={[styles.groupHeader, { color: colors.textSecondary }]}>ABOUT & SUPPORT</Text>
-        <View style={[styles.section, { backgroundColor: colors.surface }]}>
+        <View style={[styles.groupedCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {renderRow('share-social-outline', 'Share JerryTunes', undefined, handleShare)}
           {renderRow('heart-outline', 'Rate JerryTunes', undefined, handleRate)}
-          {renderRow('mail-outline', 'Help & Feedback', undefined, handleFeedback)}
+          {renderRow('mail-outline', 'Help & Feedback', undefined, handleFeedback, undefined, true)}
         </View>
 
-        <Text style={[styles.version, { color: colors.textSecondary }]}>JerryTunes v1.0.0 (Expo SDK 58)</Text>
+        <Text style={[styles.version, { color: colors.textMuted }]}>JerryTunes v1.0.0 (Expo SDK 58)</Text>
       </ScrollView>
 
       {/* Modals & Action Sheets */}
@@ -557,7 +648,17 @@ export const SettingsScreen = () => {
         onClose={() => setShowSleepTimerModal(false)}
       />
 
-      {/* Backup & Restore Modal */}
+      <Modal
+        visible={showPrefsModal}
+        animationType="slide"
+        onRequestClose={() => setShowPrefsModal(false)}
+      >
+        <OnboardingScreen
+          isEditing
+          onFinishEdit={() => setShowPrefsModal(false)}
+        />
+      </Modal>
+
       <Modal
         visible={showBackupModal}
         transparent
@@ -585,7 +686,7 @@ export const SettingsScreen = () => {
                   style={[styles.backupSecondaryBtn, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}
                   activeOpacity={0.8}
                 >
-                  <Ionicons name="folder-open-outline" size={18} color={colors.primary} style={{ marginRight: 8 }} />
+                  <Ionicons name="folder-open-outline" size={18} color={accentTextColor} style={{ marginRight: 8 }} />
                   <Text style={[styles.backupSecondaryText, { color: colors.text }]}>Restore from JSON File</Text>
                 </TouchableOpacity>
 
@@ -610,10 +711,12 @@ export const SettingsScreen = () => {
                     <Text style={{ color: colors.textSecondary, fontWeight: '600' }}>Close</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    style={[styles.backupFootBtn, { backgroundColor: palette.brandRoyalPurple }]}
+                    style={[styles.backupFootBtn, { overflow: 'hidden' }]}
                     onPress={handlePasteRestore}
                   >
-                    <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Restore Pasted</Text>
+                    <BrandGradient style={styles.backupFootFill}>
+                      <Text style={{ color: '#FFFFFF', fontWeight: '700' }}>Restore Pasted</Text>
+                    </BrandGradient>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -636,53 +739,60 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
+    paddingHorizontal: 16,
     paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   navBackBtn: {
-    padding: 6,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 0.75,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   navTitle: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: -0.4,
   },
   groupHeader: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.8,
+    fontSize: 11.5,
+    fontWeight: '800',
+    letterSpacing: 0.9,
+    marginHorizontal: 20,
+    marginTop: 22,
+    marginBottom: 8,
+  },
+  groupedCard: {
     marginHorizontal: 16,
-    marginTop: 20,
-    marginBottom: 8,
+    borderRadius: 22,
+    borderWidth: 0.75,
+    overflow: 'hidden',
   },
-  section: {
-    marginBottom: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  cardSection: {
+  cardPad: {
     padding: 16,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   cardSectionLabel: {
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: '800',
     letterSpacing: 0.8,
     marginBottom: 10,
   },
   colorSchemeRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
+  },
+  colorSchemeWrap: {
+    flex: 1,
+    borderRadius: 14,
+    overflow: 'hidden',
   },
   colorSchemePill: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
+    borderRadius: 14,
   },
   colorSchemeText: {
     fontSize: 13,
@@ -696,10 +806,7 @@ const styles = StyleSheet.create({
   themeCard: {
     width: '48%',
     padding: 12,
-    borderRadius: 14,
-    borderWidth: 1.5,
-  },
-  themeCardActive: {
+    borderRadius: 16,
     borderWidth: 1.5,
   },
   themeCardHeader: {
@@ -709,9 +816,9 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   themeIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -757,7 +864,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 6,
     marginHorizontal: 3,
-    borderRadius: 8,
+    borderRadius: 10,
     borderWidth: 1,
   },
   presetChipText: {
@@ -765,9 +872,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   previewCard: {
-    borderRadius: 14,
+    borderRadius: 16,
     padding: 14,
-    marginTop: 6,
+    marginTop: 4,
   },
   previewHeader: {
     flexDirection: 'row',
@@ -791,16 +898,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
   },
   rowLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
   },
+  rowIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
   rowTitle: {
-    fontWeight: '500',
+    fontWeight: '600',
   },
   rowSubtitle: {
     fontSize: 12,
@@ -808,25 +923,25 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   rowDesc: {
-    fontSize: 11,
+    fontSize: 11.5,
     marginTop: 2,
   },
   version: {
     textAlign: 'center',
-    marginVertical: 32,
+    marginVertical: 28,
     fontSize: 12,
   },
   brandBannerCard: {
     marginHorizontal: 16,
-    marginTop: 16,
-    padding: 16,
-    borderRadius: 16,
+    marginTop: 8,
+    padding: 18,
+    borderRadius: 24,
     borderWidth: 1,
     alignItems: 'flex-start',
   },
   brandBannerSub: {
-    fontSize: 12,
-    marginTop: 8,
+    fontSize: 12.5,
+    marginTop: 10,
     fontWeight: '500',
   },
   modalBackdrop: {
@@ -839,12 +954,12 @@ const styles = StyleSheet.create({
   backupCard: {
     width: '100%',
     maxWidth: 380,
-    borderRadius: 18,
+    borderRadius: 24,
     padding: 20,
     borderWidth: 0.75,
   },
   backupTitle: {
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: '700',
     marginBottom: 6,
   },
@@ -854,7 +969,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   backupPrimaryWrap: {
-    borderRadius: 12,
+    borderRadius: 14,
     overflow: 'hidden',
     marginBottom: 10,
   },
@@ -863,7 +978,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
+    borderRadius: 14,
   },
   backupPrimaryText: {
     color: '#FFFFFF',
@@ -872,7 +987,7 @@ const styles = StyleSheet.create({
   },
   backupSecondaryBtn: {
     height: 44,
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 0.75,
     flexDirection: 'row',
     alignItems: 'center',
@@ -891,7 +1006,7 @@ const styles = StyleSheet.create({
   },
   restoreInput: {
     height: 76,
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 0.75,
     padding: 10,
     fontSize: 12,
@@ -904,9 +1019,16 @@ const styles = StyleSheet.create({
   },
   backupFootBtn: {
     flex: 1,
-    height: 40,
-    borderRadius: 10,
+    height: 42,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  backupFootFill: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
   },
 });

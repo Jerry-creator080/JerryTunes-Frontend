@@ -61,7 +61,7 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   currentTimeMs,
   onSeek,
 }) => {
-  const { colors, getGlassStyle, themeStyle } = useTheme();
+  const { colors, getGlassStyle, typography } = useTheme();
   const [lyrics, setLyrics] = useState<LyricLine[]>([]);
   const [plainLyrics, setPlainLyrics] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -184,7 +184,7 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
   if (loading) {
     return (
       <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color={palette.brandElectricViolet} />
+        <ActivityIndicator size="large" color={colors.primary} />
         <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Loading synced lyrics...</Text>
       </View>
     );
@@ -252,8 +252,8 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
                 style={[
                   styles.lyricLine,
                   isActive
-                    ? [styles.activeLine, { color: colors.text }]
-                    : [styles.inactiveLine, { color: colors.textMuted }],
+                    ? [styles.activeLine, { color: colors.text, fontFamily: typography.families.extrabold }]
+                    : [styles.inactiveLine, { color: colors.textMuted, fontFamily: typography.families.semibold }],
                 ]}
               >
                 {line.text}
@@ -283,7 +283,7 @@ export const LyricsView: React.FC<LyricsViewProps> = ({
           <Ionicons
             name="locate"
             size={14}
-            color={palette.brandElectricViolet}
+            color={colors.primary}
             style={{ marginRight: 6 }}
           />
           <Text style={[styles.followButtonText, { color: colors.text }]}>Follow Lyrics</Text>

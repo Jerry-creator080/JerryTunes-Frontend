@@ -19,7 +19,9 @@ import { TrackOptionsSheet } from '../components/TrackOptionsSheet';
 import { ActionSheet } from '../components/ActionSheet';
 import { useTheme } from '../theme/useTheme';
 import { BrandGradient } from '../components/BrandGradient';
+import { SwipeBackView } from '../components/SwipeBackView';
 import { API_URL, fetchWithTimeout } from '../config/api';
+import { getMiniPlayerBottomOffset } from '../navigation/MainNavigator';
 
 const { width } = Dimensions.get('window');
 const ARTWORK_SIZE = Math.min(width * 0.58, 240);
@@ -27,7 +29,8 @@ const ARTWORK_SIZE = Math.min(width * 0.58, 240);
 export const AlbumDetailScreen = ({ route, navigation }: any) => {
   const { albumId, albumData } = route.params || {};
   const insets = useSafeAreaInsets();
-  const { colors, palette, isDark } = useTheme();
+  const { colors, palette, typography, isDark } = useTheme();
+  const accentTextColor = isDark ? palette.brandRoseSoft : palette.brandMagentaDeep;
   const { playTrack, currentTrack } = useAudio();
   const {
     isOfflineOnly,
@@ -176,7 +179,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
         </View>
 
         {/* Album Metadata */}
-        <Text style={[styles.albumTitle, { color: colors.text }]} numberOfLines={2}>
+        <Text style={[styles.albumTitle, { color: colors.text, fontFamily: typography.families.extrabold }]} numberOfLines={2}>
           {album.title}
         </Text>
 
@@ -184,7 +187,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
           onPress={() => navigation.navigate('Artist', { artistName: album.artist })}
           activeOpacity={0.7}
         >
-          <Text style={[styles.artistName, { color: palette.brandElectricViolet }]} numberOfLines={1}>
+          <Text style={[styles.artistName, { color: accentTextColor }]} numberOfLines={1}>
             {album.artist}
           </Text>
         </TouchableOpacity>
@@ -218,7 +221,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
             <Ionicons
               name="shuffle"
               size={19}
-              color={isDark ? palette.brandSoftLavender : palette.brandRoyalPurple}
+              color={accentTextColor}
               style={{ marginRight: 6 }}
             />
             <Text style={[styles.shuffleText, { color: colors.text }]}>Shuffle</Text>
@@ -241,7 +244,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
           >
             {isDownloading ? (
               <>
-                <ActivityIndicator size="small" color={palette.brandElectricViolet} style={{ marginRight: 8 }} />
+                <ActivityIndicator size="small" color={colors.primary} style={{ marginRight: 8 }} />
                 <Text style={[styles.downloadAlbumText, { color: colors.text }]}>
                   Downloading... ({currentAlbumProgress?.current || albumStatus.count}/
                   {currentAlbumProgress?.total || albumStatus.total})
@@ -252,13 +255,13 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
                 <Ionicons
                   name="checkmark-circle"
                   size={20}
-                  color={palette.brandElectricViolet}
+                  color={colors.primary}
                   style={{ marginRight: 8 }}
                 />
                 <Text
                   style={[
                     styles.downloadAlbumText,
-                    { color: isDark ? palette.brandSoftLavender : palette.brandRoyalPurple },
+                    { color: accentTextColor },
                   ]}
                 >
                   Downloaded Offline
@@ -305,7 +308,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
               <Text style={[styles.progressAlbumTitle, { color: colors.text }]} numberOfLines={1}>
                 Downloading {album.title}
               </Text>
-              <Text style={[styles.progressNumbers, { color: palette.brandElectricViolet }]}>
+              <Text style={[styles.progressNumbers, { color: accentTextColor }]}>
                 {currentAlbumProgress.current} / {currentAlbumProgress.total} Tracks
               </Text>
             </View>
@@ -328,7 +331,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+    <SwipeBackView style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
       {/* Top Navigation Bar */}
       <View style={styles.navBar}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.navBackBtn}>
@@ -344,7 +347,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
 
       {loading ? (
         <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={palette.brandElectricViolet} />
+          <ActivityIndicator size="large" color={colors.primary} />
           <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Loading album tracks...</Text>
         </View>
       ) : error ? (
@@ -352,7 +355,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
           <Ionicons name="alert-circle-outline" size={48} color={colors.danger} />
           <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>
           <TouchableOpacity
-            style={[styles.retryBtn, { backgroundColor: palette.brandRoyalPurple }]}
+            style={[styles.retryBtn, { backgroundColor: colors.primary }]}
             onPress={fetchAlbumDetails}
           >
             <Text style={styles.retryBtnText}>Retry</Text>
@@ -363,7 +366,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
           data={tracks}
           keyExtractor={(item, index) => `${item.id}-${index}`}
           ListHeaderComponent={renderHeader}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 120 }}
+          contentContainerStyle={{ paddingBottom: getMiniPlayerBottomOffset(insets.bottom) + 84 }}
           showsVerticalScrollIndicator={false}
           renderItem={({ item, index }) => {
             const isPlaying = currentTrack?.id === item.id;
@@ -383,7 +386,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
                 {/* Track Number */}
                 <View style={styles.trackNumberCol}>
                   {isPlaying ? (
-                    <Ionicons name="volume-high" size={16} color={palette.brandElectricViolet} />
+                    <Ionicons name="volume-high" size={16} color={colors.primary} />
                   ) : (
                     <Text style={[styles.trackNumberText, { color: colors.textMuted }]}>
                       {item.trackNumber || index + 1}
@@ -397,11 +400,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
                     style={[
                       styles.trackTitleText,
                       {
-                        color: isPlaying
-                          ? isDark
-                            ? palette.brandSoftLavender
-                            : palette.brandRoyalPurple
-                          : colors.text,
+                        color: isPlaying ? accentTextColor : colors.text,
                       },
                     ]}
                     numberOfLines={1}
@@ -435,12 +434,12 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
                   activeOpacity={0.6}
                 >
                   {downloading ? (
-                    <ActivityIndicator size="small" color={palette.brandElectricViolet} />
+                    <ActivityIndicator size="small" color={colors.primary} />
                   ) : (
                     <Ionicons
                       name={downloaded ? 'checkmark-circle' : 'arrow-down-circle-outline'}
                       size={20}
-                      color={downloaded ? palette.brandElectricViolet : colors.textMuted}
+                      color={downloaded ? colors.primary : colors.textMuted}
                     />
                   )}
                 </TouchableOpacity>
@@ -491,7 +490,7 @@ export const AlbumDetailScreen = ({ route, navigation }: any) => {
         ]}
         onClose={() => setShowAlbumMenu(false)}
       />
-    </View>
+    </SwipeBackView>
   );
 };
 
@@ -564,7 +563,7 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   artwork: {
-    borderRadius: 16,
+    borderRadius: 22,
   },
   albumTitle: {
     color: '#FFFFFF',

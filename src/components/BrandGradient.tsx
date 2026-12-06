@@ -30,6 +30,7 @@ export const BrandGradient: React.FC<BrandGradientProps> = ({
   return (
     <LinearGradient
       colors={gradientColors}
+      locations={palette.brandGradientLocations}
       start={defaultStart}
       end={defaultEnd}
       style={style}
@@ -38,4 +39,3 @@ export const BrandGradient: React.FC<BrandGradientProps> = ({
     </LinearGradient>
   );
 };
-
